@@ -9,9 +9,9 @@ allowBuilds:
 packageExtensions:
   openclaw:
     dependencies:
-      "@openclaw/proxyline": "0.4.0"
+      "@openclaw/proxyline": "0.4.1"
 minimumReleaseAgeExclude:
-  - openclaw@2026.11.6 || 2026.11.10
-  - "@openclaw/ai@2026.11.6 || 2026.11.10"
+  - openclaw@2026.11.6 || 2026.11.10 || 2026.11.12
+  - "@openclaw/ai@2026.11.6 || 2026.11.10 || 2026.11.12"
   - zod@4.6.5
   - prettier@3.10.1
