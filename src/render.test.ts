@@ -7,7 +7,7 @@ import {
 } from "./render.js";
 import { getToolIcon } from "./formatting.js";
 import type { ToolEntry } from "./types.js";
-import { parseHindsightMemoryRecallEvent } from "./hindsight-memory-status.js";
+import { parseHindsightMemoryEvent } from "./hindsight-memory-status.js";
 import { updateSkillHarnessEntry } from "./skill-harness-status.js";
 
 function makeEntry(overrides: Partial<ToolEntry> = {}): ToolEntry {
@@ -2655,7 +2655,7 @@ describe("current producer event rendering", () => {
         durationMs: 3350,
       },
     ].map((data) => {
-      const parsed = parseHindsightMemoryRecallEvent({
+      const parsed = parseHindsightMemoryEvent({
         runId: "run-1",
         stream: "plugin:hindsight-memory",
         sessionKey: "agent:main:discord:direct:123",

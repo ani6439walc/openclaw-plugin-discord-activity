@@ -198,18 +198,20 @@ Session and race-safety behavior:
 
 The [Hindsight integration fork](https://github.com/ani6439walc/openclaw-plugin-hindsight-memory)
 uses plugin ID `hindsight-memory` and emits `plugin:hindsight-memory` events with
-kind `hindsight-memory.recall` before the model receives its prompt. Each recall
-is correlated by `recallId`; Discord Activity subscribes with ID
+kinds `hindsight-memory.recall` and `hindsight-memory.summary` before the model
+receives its prompt. Both stages share a `recallId`. Discord Activity subscribes with ID
 `discord-activity:hindsight-memory-pipeline`.
 Discord Activity subscribes automatically; no extra Discord Activity configuration
 is needed. The official Hindsight OpenClaw v0.13.0 does not emit these events.
 Install the fork in place of the official integration as described in its README.
 
 A `hindsight-memory` row shows progress while the integration prepares its client
-and retrieves memories, then displays the number of memories injected (or an
-explicit empty result), elapsed time, timeout, cancellation, or failure. The
-duration includes client initialization. Queries, bank IDs, recalled text, and
-raw error messages are never copied from these events into Discord.
+and retrieves memories, then displays the number of memories recalled, including
+an explicit empty result. Recall duration includes client initialization. When
+the producer enables summaries, the same row advances to `summarizing memories`
+and displays `memory summary injected` or `no relevant summary` with the summary
+duration. Timeout, cancellation, and failure labels identify the affected stage.
+Only fixed labels, counts, and durations are shown in Discord.
 
 ```text
 🧠 hindsight-memory ▾ ←
@@ -222,8 +224,8 @@ raw error messages are never copied from these events into Discord.
 Each recall invocation has its own ID, including concurrent invocations that
 share an upstream request. Duplicate or late start events cannot reset a terminal
 status. Events from old runs, internal subagent sessions, and finalized turns are
-ignored. If the turn ends without a terminal recall event, the row explicitly
-reports `recall outcome unavailable` instead of implying success. Prechecks that
+ignored. If the turn ends during recall or summarization, the row reports
+`recall outcome unavailable` or `summary outcome unavailable`. Prechecks that
 skip automatic recall produce no row. Older hosts without the optional agent
 event API continue to support the existing tool activity display.
 
