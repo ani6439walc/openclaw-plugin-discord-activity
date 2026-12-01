@@ -13,6 +13,14 @@ codegraph explore "<target symbol or behavior> affected tests"
 
 Load detailed source only as needed.
 
+## Hindsight recall activity
+
+For changes to the memory status row, follow the event from [src/hindsight-memory-status.ts](src/hindsight-memory-status.ts) through `onHindsightMemoryPipelineEvent` in [src/hooks.ts](src/hooks.ts) to the group header in [src/render.ts](src/render.ts). See [Hindsight automatic recall](README.md#hindsight-automatic-recall) for the displayed states.
+
+- Keep distinct recall and summary entries for each `runId` and `recallId`. A terminal event can arrive without a start. A duplicate or late start must preserve an accepted terminal result.
+- Use the producer's `totalDurationMs` for a terminal summary header, including empty, failed, and cancelled summaries. Fall back to stage `durationMs` when the total is missing or invalid. A recall-only header uses its own `durationMs`.
+- Render fixed labels, counts, and timings. Keep recalled text, citations, and provider errors private. Exercise the rendered header and result together in [src/hindsight-memory-status.test.ts](src/hindsight-memory-status.test.ts).
+
 ## Build, Test, and Development Commands
 
 - `pnpm install --frozen-lockfile` installs the pinned dependency graph.
