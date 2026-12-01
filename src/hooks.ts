@@ -46,8 +46,8 @@ import {
   updateSkillHarnessEntry,
 } from "./skill-harness-status.js";
 import {
-  finishPendingHindsightMemoryRecalls,
-  parseHindsightMemoryRecallEvent,
+  finishPendingHindsightMemoryEvents,
+  parseHindsightMemoryEvent,
 } from "./hindsight-memory-status.js";
 import {
   mergeStatusDisplayStates,
@@ -1090,7 +1090,7 @@ export function createHookHandlers(deps: HookDeps) {
       clearOverflowRecoveryState(session);
       clearSessionTimer(session);
       clearMaxDisplayTimer(session);
-      finishPendingHindsightMemoryRecalls(session.toolHistory);
+      finishPendingHindsightMemoryEvents(session.toolHistory);
       finishPendingSkillHarness(session.toolHistory);
       if (!failure.success) recordMainAgentFailure(session, failure);
       await resolveAndFinalize(
@@ -1178,7 +1178,7 @@ export function createHookHandlers(deps: HookDeps) {
   }
 
   async function onHindsightMemoryPipelineEvent(event: AgentPipelineEvent) {
-    const parsed = parseHindsightMemoryRecallEvent(event);
+    const parsed = parseHindsightMemoryEvent(event);
     if (!parsed || shouldSkipSession(parsed, "hindsight_memory_pipeline"))
       return;
     const { sessionKey, entry } = parsed;

@@ -4,7 +4,7 @@ import { createHookHandlers } from "./hooks.js";
 import { clearAllSessionTimers } from "./helpers.js";
 import { createOrphanManager } from "./orphans.js";
 import { defaultStore } from "./session.js";
-import { parseHindsightMemoryRecallEvent } from "./hindsight-memory-status.js";
+import { parseHindsightMemoryEvent } from "./hindsight-memory-status.js";
 import { getDiscordContextKey } from "./parser.js";
 import type { AgentPipelineEvent } from "./types.js";
 import { deferred, flushPromises, settleRun } from "../test-helpers.js";
@@ -105,6 +105,74 @@ describe("Hindsight Memory recall status", () => {
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
     ).toBe(true);
+  });
+
+  it("tracks summary separately after a completed recall with the same ID", async () => {
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        state: "completed",
+        resultCount: 3,
+        durationMs: 10,
+      }),
+    );
+    const summary = { kind: "hindsight-memory.summary" };
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent(summary),
+    );
+    expect(content()).toContain("🧠 hindsight-memory ▾ ←");
+    expect(content()).toContain("summarizing memories");
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        ...summary,
+        state: "completed",
+        resultCount: 1,
+        durationMs: 100,
+        summary: "private-summary",
+        sourceIds: ["private-source"],
+        model: "private-model",
+      }),
+    );
+    const history = session().toolHistory;
+    expect(history.map((entry) => entry.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
+    expect(history[0].toolCallId).not.toBe(history[1].toolCallId);
+    expect(content()).toContain("🧠 hindsight-memory ▾ ✔ [100ms]");
+    expect(content()).toContain("memory summary injected");
+    expect(content()).not.toContain("private-");
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent(summary),
+    );
+    expect(content()).toContain("memory summary injected");
+  });
+
+  it.each([
+    [{ state: "completed", resultCount: 0 }, "no relevant summary"],
+    [{ state: "failed", reason: "timeout" }, "summary timed out"],
+    [{ state: "failed", reason: "private-error" }, "summary failed"],
+    [{ state: "cancelled" }, "summary cancelled"],
+  ])(
+    "renders summary outcome %j without needing a start",
+    async (data, label) => {
+      await handlers.onHindsightMemoryPipelineEvent(
+        hindsightMemoryRecallEvent({
+          kind: "hindsight-memory.summary",
+          durationMs: 20,
+          ...data,
+        }),
+      );
+      expect(content()).toContain(label);
+      expect(content()).not.toContain("private-error");
+    },
+  );
+
+  it("closes an unfinished summary when the turn settles", async () => {
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({ kind: "hindsight-memory.summary" }),
+    );
+    await settleRun(handlers, { success: true }, ctx);
+    expect(content()).toContain("summary outcome unavailable");
   });
 
   it("renders hindsight-memory before skill-harness when hindsight-memory is first in history", async () => {
@@ -427,7 +495,7 @@ describe("Hindsight Memory recall status", () => {
 describe("Hindsight Memory event validation", () => {
   it("uses hindsight-memory identifiers for the parsed activity", () => {
     expect(
-      parseHindsightMemoryRecallEvent(hindsightMemoryRecallEvent()),
+      parseHindsightMemoryEvent(hindsightMemoryRecallEvent()),
     ).toMatchObject({
       sessionKey,
       entry: {
@@ -440,7 +508,7 @@ describe("Hindsight Memory event validation", () => {
 
   it("accepts recall events without optional producer metadata", () => {
     expect(
-      parseHindsightMemoryRecallEvent(
+      parseHindsightMemoryEvent(
         hindsightMemoryRecallEvent({ pluginId: undefined }),
       ),
     ).toBeDefined();
@@ -460,6 +528,17 @@ describe("Hindsight Memory event validation", () => {
     hindsightMemoryRecallEvent({ pluginId: "other" }),
     hindsightMemoryRecallEvent({ pluginId: "hindsight" }),
     hindsightMemoryRecallEvent({ pluginId: "hindsight-openclaw" }),
+    hindsightMemoryRecallEvent({
+      kind: "hindsight-memory.summary",
+      state: "completed",
+      durationMs: 1,
+      resultCount: 2,
+    }),
+    hindsightMemoryRecallEvent({
+      kind: "hindsight-memory.summary",
+      state: "skipped",
+      durationMs: 1,
+    }),
     hindsightMemoryRecallEvent({ kind: "other" }),
     hindsightMemoryRecallEvent({ kind: "hindsight.recall" }),
     hindsightMemoryRecallEvent({ recallId: "" }),
@@ -493,6 +572,6 @@ describe("Hindsight Memory event validation", () => {
     hindsightMemoryRecallEvent({ state: "completed", durationMs: 1 }),
     hindsightMemoryRecallEvent({}, { sessionKey: undefined }),
   ])("ignores malformed events %j", (event) => {
-    expect(parseHindsightMemoryRecallEvent(event)).toBeUndefined();
+    expect(parseHindsightMemoryEvent(event)).toBeUndefined();
   });
 });
