@@ -209,8 +209,9 @@ A `hindsight-memory` row shows progress while the integration prepares its clien
 and retrieves memories, then displays the number of memories recalled, including
 an explicit empty result. Recall duration includes client initialization. When
 the producer enables summaries, the same row advances to `summarizing memories`
-and displays `memory summary injected` or `no relevant summary` with the summary
-duration. Timeout, cancellation, and failure labels identify the affected stage.
+and displays `memory summary injected` or `no relevant summary` with the elapsed time
+from recall start through summary completion. Older producers that omit the total
+show the summary stage duration. Timeout, cancellation, and failure labels identify the affected stage.
 Only fixed labels, counts, and durations are shown in Discord.
 
 ```text

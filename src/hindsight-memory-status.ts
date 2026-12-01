@@ -59,7 +59,13 @@ export function parseHindsightMemoryEvent(
     data.durationMs < 0
   )
     return;
-  entry.durationMs = data.durationMs;
+  entry.durationMs =
+    isSummary &&
+    typeof data.totalDurationMs === "number" &&
+    Number.isFinite(data.totalDurationMs) &&
+    data.totalDurationMs >= 0
+      ? data.totalDurationMs
+      : data.durationMs;
 
   switch (data.state) {
     case "completed":

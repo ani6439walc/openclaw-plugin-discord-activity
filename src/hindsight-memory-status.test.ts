@@ -127,6 +127,7 @@ describe("Hindsight Memory recall status", () => {
         state: "completed",
         resultCount: 1,
         durationMs: 100,
+        totalDurationMs: 115,
         summary: "private-summary",
         sourceIds: ["private-source"],
         model: "private-model",
@@ -138,7 +139,7 @@ describe("Hindsight Memory recall status", () => {
       "completed",
     ]);
     expect(history[0].toolCallId).not.toBe(history[1].toolCallId);
-    expect(content()).toContain("🧠 hindsight-memory ▾ ✔ [100ms]");
+    expect(content()).toContain("🧠 hindsight-memory ▾ ✔ [115ms]");
     expect(content()).toContain("memory summary injected");
     expect(content()).not.toContain("private-");
     await handlers.onHindsightMemoryPipelineEvent(
@@ -159,11 +160,27 @@ describe("Hindsight Memory recall status", () => {
         hindsightMemoryRecallEvent({
           kind: "hindsight-memory.summary",
           durationMs: 20,
+          totalDurationMs: 220,
           ...data,
         }),
       );
       expect(content()).toContain(label);
+      expect(content()).toContain("[220ms]");
       expect(content()).not.toContain("private-error");
+    },
+  );
+
+  it.each([undefined, -1, Infinity, "200"])(
+    "falls back to the summary duration for an unavailable total (%s)",
+    (totalDurationMs) => {
+      const event = hindsightMemoryRecallEvent({
+        kind: "hindsight-memory.summary",
+        state: "completed",
+        resultCount: 0,
+        durationMs: 20,
+        totalDurationMs,
+      });
+      expect(parseHindsightMemoryEvent(event)?.entry.durationMs).toBe(20);
     },
   );
 
