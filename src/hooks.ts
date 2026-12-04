@@ -47,8 +47,10 @@ import {
 } from "./skill-harness-status.js";
 import {
   finishPendingHindsightMemoryEvents,
+  HINDSIGHT_MEMORY_DECISION_ID_PREFIX,
   parseHindsightMemoryEvent,
 } from "./hindsight-memory-status.js";
+import { validatedDecisionNote } from "./decision-gate-status.js";
 import {
   mergeStatusDisplayStates,
   renderStatusContentWithState,
@@ -1205,6 +1207,23 @@ export function createHookHandlers(deps: HookDeps) {
         (isTerminalToolStatus(existing.status) || entry.status === "pending")
       )
         return;
+      const { kind, state, recallId } = event.data;
+      if (
+        state === "completed" &&
+        (kind === "hindsight-memory.recall" ||
+          kind === "hindsight-memory.summary") &&
+        typeof recallId === "string"
+      ) {
+        const decisionId = `${HINDSIGHT_MEMORY_DECISION_ID_PREFIX}${event.runId}:${recallId}`;
+        const decisionNote = validatedDecisionNote(
+          session.toolHistory.find(
+            (candidate) => candidate.toolCallId === decisionId,
+          )?.params?._decisionNote,
+        );
+        if (decisionNote) {
+          entry.params.result += ` · ${decisionNote}`;
+        }
+      }
       entry.statusSequence =
         Math.max(
           0,

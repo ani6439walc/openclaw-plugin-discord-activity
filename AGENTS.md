@@ -17,9 +17,9 @@ Load detailed source only as needed.
 
 For changes to the memory status row, follow the event from [src/hindsight-memory-status.ts](src/hindsight-memory-status.ts) through `onHindsightMemoryPipelineEvent` in [src/hooks.ts](src/hooks.ts) to the group header in [src/render.ts](src/render.ts). See [Hindsight automatic recall](README.md#hindsight-automatic-recall) for the displayed states.
 
-- Keep distinct recall and summary entries for each `runId` and `recallId`. A terminal event can arrive without a start. A duplicate or late start must preserve an accepted terminal result.
+- Keep distinct decision, recall, and summary entries for each `runId` and `recallId`. A terminal event can arrive without a start. A duplicate or late start must preserve an accepted terminal result. Carry a decision note only to completed recall and summary results for the same pair.
 - Use the producer's `totalDurationMs` for a terminal summary header, including empty, failed, and cancelled summaries. Fall back to stage `durationMs` when the total is missing or invalid. A recall-only header uses its own `durationMs`.
-- Render fixed labels, counts, and timings. Keep recalled text, citations, and provider errors private. Exercise the rendered header and result together in [src/hindsight-memory-status.test.ts](src/hindsight-memory-status.test.ts).
+- Render fixed labels and validated counts, timings, and probabilities. Keep recalled text, citations, provider errors, and private decision metadata out of renderable fields. Exercise the rendered header and result together in [src/hindsight-memory-status.test.ts](src/hindsight-memory-status.test.ts). Skill Harness uses the same Decision number validation and its own fallback reason allowlist.
 
 ## Build, Test, and Development Commands
 

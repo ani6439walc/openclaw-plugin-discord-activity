@@ -32,6 +32,13 @@ function hindsightMemoryRecallEvent(
   };
 }
 
+function decisionEvent(data: Record<string, unknown> = {}): AgentPipelineEvent {
+  return hindsightMemoryRecallEvent({
+    kind: "hindsight-memory.decision",
+    ...data,
+  });
+}
+
 describe("Hindsight Memory recall status", () => {
   let handlers: ReturnType<typeof createHookHandlers>;
   let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -78,6 +85,180 @@ describe("Hindsight Memory recall status", () => {
   function content() {
     return session().lastRenderedContent?.replaceAll(/\u001b\[[0-9;]*m/g, "");
   }
+
+  it.each([
+    ["below_min_chars", "below minChars"],
+    ["below_min_trigger_chars", "below minTriggerChars"],
+    ["client_unavailable", "client unavailable"],
+    ["private-reason", "client unavailable"],
+    [undefined, "client unavailable"],
+  ])("renders a fixed recall skip label for %s", async (reason, label) => {
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        state: "skipped",
+        durationMs: 15,
+        totalDurationMs: 200,
+        reason,
+      }),
+    );
+    expect(content()).toContain(
+      `🧠 hindsight-memory ▾ ✔ [15ms]\n    ⊹ recall skipped: ${label}\n`,
+    );
+    expect(content()).not.toContain("private-reason");
+  });
+
+  it("shows an allowed decision and carries it only to matching recall and summary results", async () => {
+    await handlers.onHindsightMemoryPipelineEvent(decisionEvent());
+    expect(content()).toContain("    ⊹ checking recall decision\n");
+    const allowed = decisionEvent({
+      state: "completed",
+      outcome: "allow",
+      probability: 0.92,
+      threshold: 0.5,
+      durationMs: 30,
+      _decisionNote: "private-producer-note",
+    });
+    await handlers.onHindsightMemoryPipelineEvent(allowed);
+    await handlers.onHindsightMemoryPipelineEvent(decisionEvent());
+    expect(session().toolHistory[0].toolCallId).toBe(
+      "hindsight-memory-decision:run-1:recall-1",
+    );
+    expect(content()).toContain(
+      "[30ms]\n    ⊹ decision: recall (0.92 >= 0.50)\n",
+    );
+    expect(session().lastRenderedContent).not.toMatch(
+      /_decisionNote|private-producer-note/,
+    );
+
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        recallId: "other",
+        state: "completed",
+        resultCount: 0,
+        durationMs: 22,
+      }),
+    );
+    expect(content()).toContain("    ⊹ no relevant memories\n");
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        state: "completed",
+        resultCount: 3,
+        durationMs: 40,
+        totalDurationMs: 70,
+      }),
+    );
+    expect(content()).toContain(
+      "[40ms]\n    ⊹ 3 memories recalled · decision (0.92 >= 0.50)\n",
+    );
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        kind: "hindsight-memory.summary",
+        state: "completed",
+        resultCount: 1,
+        durationMs: 20,
+        totalDurationMs: 65,
+      }),
+    );
+    expect(content()).toContain(
+      "[65ms]\n    ⊹ memory summary injected · decision (0.92 >= 0.50)\n",
+    );
+    expect(session().lastRenderedContent).not.toContain("_decisionNote");
+  });
+
+  it.each([
+    ["timeout", "timeout"],
+    ["unavailable", "unavailable"],
+    ["error", "error"],
+    ["invalid", "invalid response"],
+    ["missing_runtime", "runtime unavailable"],
+    ["private-reason", ""],
+    ["constructor", ""],
+    [undefined, ""],
+  ])("renders fallback skip and recall for %s", async (reason, label) => {
+    const fallback = {
+      state: "completed",
+      outcome: "fallback",
+      durationMs: 25,
+      reason,
+      error: "private-provider-error",
+    };
+    await handlers.onHindsightMemoryPipelineEvent(
+      decisionEvent({ ...fallback, fallbackAction: "skip" }),
+    );
+    expect(content()).toContain(
+      `[25ms]\n    ⊹ recall skipped: decision fallback (${label ? `${label}, ` : ""}< minTriggerChars)\n`,
+    );
+    await handlers.onHindsightMemoryPipelineEvent(
+      decisionEvent({
+        ...fallback,
+        fallbackAction: "recall",
+        recallId: "proceed",
+      }),
+    );
+    const note = label ? `decision fallback (${label})` : "decision fallback";
+    expect(content()).toContain(`[25ms]\n    ⊹ ${note}: recalling\n`);
+    await handlers.onHindsightMemoryPipelineEvent(
+      hindsightMemoryRecallEvent({
+        kind: "hindsight-memory.summary",
+        recallId: "proceed",
+        state: "completed",
+        resultCount: 0,
+        durationMs: 50,
+      }),
+    );
+    expect(content()).toContain(
+      `[50ms]\n    ⊹ no relevant summary · ${note}\n`,
+    );
+    expect(session().lastRenderedContent).not.toMatch(
+      /_decisionNote|private-|constructor/,
+    );
+  });
+
+  it.each([
+    [
+      {
+        state: "completed",
+        outcome: "skip",
+        probability: 0.12,
+        threshold: 0.5,
+      },
+      "recall skipped: decision (0.12 < 0.50)",
+    ],
+    [
+      { state: "completed", outcome: "skip", probability: NaN, threshold: 0.5 },
+      "recall skipped: decision",
+    ],
+    [
+      {
+        state: "completed",
+        outcome: "allow",
+        probability: 1.01,
+        threshold: 0.5,
+      },
+      "decision: recall",
+    ],
+    [{ state: "failed", reason: "timeout" }, "decision timed out ✘"],
+    [{ state: "failed", reason: "private-reason" }, "decision failed ✘"],
+    [{ state: "cancelled", reason: "private-reason" }, "decision cancelled ✘"],
+  ])("renders a fixed terminal decision line for %j", async (data, label) => {
+    await handlers.onHindsightMemoryPipelineEvent(
+      decisionEvent({ durationMs: 12, ...data }),
+    );
+    expect(content()).toContain(`[12ms]\n    ⊹ ${label}\n`);
+    expect(content()).not.toMatch(/private-|NaN|1\.01/);
+  });
+
+  it("closes an unfinished decision when the turn settles", async () => {
+    await handlers.onHindsightMemoryPipelineEvent(decisionEvent());
+    await settleRun(handlers, { success: true }, ctx);
+    expect(session().toolHistory[0]).toMatchObject({
+      status: "error",
+      error: "decision outcome unavailable",
+      params: {},
+    });
+    expect(content()).toContain("    ⊹ decision outcome unavailable ✘\n");
+    expect(content()).not.toContain("checking recall decision");
+  });
 
   it("creates progress before tools, edits the same message, and cleans up at agent end", async () => {
     await handlers.onHindsightMemoryPipelineEvent(hindsightMemoryRecallEvent());
@@ -510,6 +691,24 @@ describe("Hindsight Memory recall status", () => {
 });
 
 describe("Hindsight Memory event validation", () => {
+  it.each([
+    { outcome: "private-outcome" },
+    { outcome: "fallback", fallbackAction: "private-action" },
+    { outcome: "allow", durationMs: Infinity },
+    { outcome: "allow", durationMs: -1 },
+    { outcome: "allow", durationMs: "25" },
+  ])("rejects malformed decision terminals %j", (data) => {
+    expect(
+      parseHindsightMemoryEvent(
+        decisionEvent({
+          state: "completed",
+          durationMs: 25,
+          ...data,
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
   it("uses hindsight-memory identifiers for the parsed activity", () => {
     expect(
       parseHindsightMemoryEvent(hindsightMemoryRecallEvent()),
