@@ -3271,6 +3271,49 @@ describe("createHookHandlers", () => {
       ).toBe(1);
     });
 
+    it("posts and edits a single Discord message for a skill routing decision", async () => {
+      const fetchMock = createDiscordFetchMock();
+      const sessionKey = "agent:main:discord:direct:123";
+      await handlers.onMessageReceived(
+        { messageId: "user_msg_1", metadata: { to: "user:123" } },
+        { channelId: "discord", sessionKey, accountId: "default" },
+      );
+
+      for (const data of [
+        { phase: "decision", state: "started" },
+        {
+          phase: "decision",
+          state: "completed",
+          decision: "fallback",
+          decisionReason: "timeout",
+          reason: "private-provider-reason",
+        },
+        { phase: "pipeline", state: "started" },
+        { phase: "pipeline", state: "completed", durationMs: 33 },
+      ]) {
+        await handlers.onSkillHarnessPipelineEvent({
+          runId: "run-1",
+          stream: "plugin:skill-harness",
+          sessionKey,
+          data: { kind: "skill-harness.pipeline", ...data },
+        });
+      }
+
+      expect(countChannelMessagePosts(fetchMock)).toBe(1);
+      const updates = fetchMock.mock.calls
+        .filter(([, init]) => init?.method === "PATCH")
+        .map(([, init]) => JSON.parse(String(init?.body)).content as string);
+      expect(updates.map(stripAnsi)).toContainEqual(
+        expect.stringContaining("    ⊹ decision · fallback (timeout)\n"),
+      );
+      expect(stripAnsi(updates.at(-1) ?? "")).toContain(
+        "💡 skill-harness ▾ ✔ [33ms]\n    ⊹ no relevant skills · decision fallback (timeout)\n",
+      );
+      expect(updates.join("\n")).not.toMatch(
+        /private-provider-reason|_decisionNote/,
+      );
+    });
+
     it("renders terminal skill-harness failures as flat error history", async () => {
       createDiscordFetchMock();
 

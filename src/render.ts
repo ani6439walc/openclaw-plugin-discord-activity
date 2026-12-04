@@ -22,6 +22,8 @@ import {
   STATUS_MAX_SUBAGENT_ENTRIES,
 } from "./constants.js";
 import { canonicalToolNameForDedupe, getDisplayToolName } from "./tool-name.js";
+import { HINDSIGHT_MEMORY_DECISION_ID_PREFIX } from "./hindsight-memory-status.js";
+import { validatedDecisionNote } from "./decision-gate-status.js";
 
 function getSubSuffix(status: ToolEntry["status"]): string {
   if (status === "error") return "✘";
@@ -606,6 +608,47 @@ function renderGroupDetails(
   return bodyLines;
 }
 
+function getGroupMessage(
+  entry: ToolEntry,
+  prefix: InternalGroupName,
+): { fields: DisplayField[]; suffix?: string } {
+  if (isSubagentResultEntry(entry, prefix)) {
+    const fields =
+      prefix === "skill-harness"
+        ? getSkillHarnessResultFields(entry)
+        : formatDisplayFields({ result: entry.params?.text });
+    return { fields: fields.filter((field) => field.key !== "error") };
+  }
+
+  const result: unknown = entry.params?.result;
+  const note = validatedDecisionNote(entry.params?._decisionNote);
+  const decisionSuffix = note ? ` · ${note}` : "";
+  const suffix =
+    prefix === "skill-harness" &&
+    decisionSuffix &&
+    typeof result === "string" &&
+    result.endsWith(decisionSuffix)
+      ? decisionSuffix
+      : undefined;
+  const params =
+    suffix && typeof result === "string"
+      ? { ...entry.params, result: result.slice(0, -suffix.length) }
+      : entry.params;
+  const showDecisionResult =
+    entry.status === "completed" &&
+    entry.toolCallId.startsWith(HINDSIGHT_MEMORY_DECISION_ID_PREFIX);
+  // The longest fixed fallback skip labels are wider than ordinary fields.
+  const fixedFallbackSkip =
+    typeof result === "string" &&
+    (result.startsWith("recall skipped: decision fallback (") ||
+      result.startsWith("skill routing skipped: decision fallback ("));
+  const fields = formatDisplayFields(params, {
+    excludeKeys: showDecisionResult ? ["status"] : undefined,
+    valueLimit: fixedFallbackSkip ? 80 : undefined,
+  }).filter((field) => field.key !== "error");
+  return { fields, suffix };
+}
+
 function renderSubagentGroup(
   icon: string,
   prefix: InternalGroupName,
@@ -650,22 +693,17 @@ function renderSubagentGroup(
   );
   // Error history stays above the single latest producer status or result.
   const errorLines = renderDistinctErrorLines(collectGroupErrorMessages(group));
-  const messageFields = (entry: ToolEntry): DisplayField[] =>
-    (isSubagentResultEntry(entry, prefix)
-      ? prefix === "skill-harness"
-        ? getSkillHarnessResultFields(entry)
-        : formatDisplayFields({ result: entry.params?.text })
-      : formatDisplayFields(entry.params)
-    ).filter((field) => field.key !== "error");
-  const currentEntry = findLastEntry(
-    group,
-    (entry) =>
-      (entry.toolName === prefix || isSubagentResultEntry(entry, prefix)) &&
-      messageFields(entry).some(hasVisibleContent),
-  );
-  const currentLines = currentEntry
-    ? renderGroupFields(messageFields(currentEntry))
-    : [];
+  let currentLines: string[] = [];
+  for (let index = group.length - 1; index >= 0; index--) {
+    const entry = group[index];
+    if (entry.toolName !== prefix && !isSubagentResultEntry(entry, prefix))
+      continue;
+    const { fields, suffix } = getGroupMessage(entry, prefix);
+    currentLines = renderGroupFields(fields);
+    if (currentLines.length === 0) continue;
+    if (suffix) currentLines[currentLines.length - 1] += suffix;
+    break;
+  }
   const bodyLines =
     realEntries.length === 0 || parentSuffix === "♻︎"
       ? [...errorLines, ...currentLines]

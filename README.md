@@ -153,12 +153,12 @@ Rendering rules to preserve:
 - `skill-harness`, Hindsight, and the main-agent failure share one style that reads apart from ordinary tools. Their headers are bold blue, like `📋 progress`, while tool headers are bold cyan. Their detail lines use no tree connectors: each starts with `⊹` at the same indent in Discord's default text color, and error lines use the same mark and alignment with both the mark and text in red. Detail fields with no visible text after sanitizing (for example only control or escape codes) are omitted. Current `skill-harness` and Hindsight producer events retain distinct errors as flat red `⊹ message ✘` rows, followed by only the latest progress or success message. Each new progress/result replaces that bottom row; without errors there is just one row. Hindsight uses accepted event order, including completions of earlier recalls. A group that recovers (`♻︎`) uses this same flat layout for legacy child entries too. The header's `←` / `✔` / `✘` already states progress, so `status`, `result`, and `error` values are shown without their key; any other field keeps `key: value`, and fields on one row stay joined with `·`. Truncation hints stay gray. Legacy child-only input can still render phase details before recovery; current producers do not create nested phases. Multiline values continue under the text after the mark.
 - A failed main agent renders once as `💥 agent ✘` at the bottom, with its error as a red line below it. It occupies one slot in the shared 6-entry budget and is protected from normal block removal.
 - `skill-harness` keeps one current message from the fixed `status` / `result` fields and a separate error history. During pipeline execution the bottom message shows phase status and confidence (`(.xx)`); on completion it shows selected skills with confidence.
-- The `skill-harness` status follows its explicit lifecycle: it remains `←` while running, including after a phase fails, and changes to `✔` on `pipeline:completed`, or `♻︎` if errors were retained. A phase failure preserves the last progress message and candidate metadata so later phases can continue. `pipeline:failed` or unobserved completion renders `✘` with error text.
+- The `skill-harness` status follows its explicit lifecycle: it remains `←` while running, including after a phase fails, and changes to `✔` on a completed or skipped pipeline, or `♻︎` if errors were retained. A phase failure preserves the last progress message and candidate metadata so later phases can continue. `pipeline:failed` or unobserved completion renders `✘` with error text.
 - Tool-provided durations take precedence. When a completion omits `durationMs`, elapsed time falls back to the first observed `before_tool_call`; duplicate terminal events preserve that value instead of recalculating it.
 - The `skill-harness` group duration comes directly from the producer's terminal parent lifecycle event. Individual phase durations still fall back to locally observed start/completion timing when the event does not provide `durationMs`.
 - Durations up to and including 1000ms render in milliseconds. Durations above 1000ms and under 10 seconds round to at most two decimal places; durations of 10 seconds or more round to at most one decimal place. Trailing fractional zeros and a leftover decimal point are omitted.
 - Status output keeps up to 3 child entries independently inside each of the `skill-harness` and Hindsight groups. Internal groups, normal tools, and a main-agent failure share one 6-entry outer budget; the failure uses the last slot when present. Older eligible blocks are removed from the top without mutating retained `toolHistory`.
-- Every visible field keeps at most 70 Unicode code points after sanitization and serialization. Truncated values append an exact gray `(+N chars)` hint (`char` when singular) without splitting surrogate pairs. Producer field order and supplied line breaks are preserved within that fixed prefix; the renderer does not add hard wraps.
+- Visible fields keep at most 70 Unicode code points after sanitization and serialization. Truncated values append an exact gray `(+N chars)` hint (`char` when singular) without splitting surrogate pairs. Fixed Decision fallback skip labels display in full, and a fixed Skill Harness Decision note stays visible after a truncated list of skills. Producer field order and supplied line breaks are preserved within the retained text; the renderer does not add hard wraps.
 - Compact metadata rows pack any single-line fields whose total formatted width (key + value + colon/space/omission hint) is less than or equal to 34 characters, regardless of their data types.
 - Every internal group and normal tool header shows a non-bold light-gray disclosure marker: `▾` while details are expanded and `▸` after bounding collapses the block. A stable per-entry display identity keeps each block monotonic within one session generation: `expanded → collapsed → removed`. Confirmed Discord mutations advance confirmed state; uncertain delivery advances a conservative safety floor; later frames cannot resurrect or re-expand a degraded block.
 - Bounded output counts ANSI sequences and fence overhead. When content exceeds the configured length, the renderer keeps the latest ordinary tool expanded and collapses other eligible blocks from top to bottom. If still oversized, it removes `hindsight-memory` and `skill-harness` one at a time in display order, then fits a partial preview of the latest tool with a gray `…`. Removed groups stay hidden for that session generation, including later updates and errors.
@@ -198,8 +198,9 @@ Session and race-safety behavior:
 
 The [Hindsight integration fork](https://github.com/ani6439walc/openclaw-plugin-hindsight-memory)
 uses plugin ID `hindsight-memory` and emits `plugin:hindsight-memory` events with
-kinds `hindsight-memory.recall` and `hindsight-memory.summary` before the model
-receives its prompt. Both stages share a `recallId`. Discord Activity subscribes with ID
+kinds `hindsight-memory.decision`, `hindsight-memory.recall`, and
+`hindsight-memory.summary` before the model receives its prompt. Stages for the
+same invocation share a `recallId`. Discord Activity subscribes with ID
 `discord-activity:hindsight-memory-pipeline`.
 Discord Activity subscribes automatically; no extra Discord Activity configuration
 is needed. The official Hindsight OpenClaw v0.13.0 does not emit these events.
@@ -211,24 +212,66 @@ an explicit empty result. Recall duration includes client initialization. When
 the producer enables summaries, the same row advances to `summarizing memories`
 and displays `memory summary injected` or `no relevant summary` with the elapsed time
 from recall start through summary completion. Older producers that omit the total
-show the summary stage duration. Timeout, cancellation, and failure labels identify the affected stage.
-Only fixed labels, counts, and durations are shown in Discord.
+show the summary stage duration. Timeout, cancellation, and failure labels identify
+the affected stage.
+
+When the producer runs the optional Decision gate, the row starts with
+`checking recall decision`. An allow result shows `decision: recall` and
+adds the decision to completed recall and summary results for that invocation.
+A Decision skip shows `recall skipped: decision`. Both include the probability
+and threshold to two decimal places when each is a finite number from 0 to 1.
+A fallback that proceeds shows `decision fallback (timeout): recalling`, for
+example, and carries the fallback note forward. A fallback that skips shows
+`recall skipped: decision fallback (timeout, < minTriggerChars)`. Recognized
+fallback reasons are `timeout`, `unavailable`, `error`, `invalid response`, and
+`runtime unavailable`. Unrecognized reasons are omitted.
+
+Length prechecks can report `recall skipped: below minChars` or
+`recall skipped: below minTriggerChars`. Other recall skip events retain
+`recall skipped: client unavailable`. Hindsight activity shows only fixed
+labels and validated numbers. Queries, bank identifiers, recalled text,
+citations, and provider errors stay private.
 
 ```text
 🧠 hindsight-memory ▾ ←
     ⊹ recalling memories
 
 🧠 hindsight-memory ▾ ✔ [1.24s]
-    ⊹ 3 memories recalled
+    ⊹ 3 memories recalled · decision (0.92 >= 0.50)
 ```
 
 Each recall invocation has its own ID, including concurrent invocations that
 share an upstream request. Duplicate or late start events cannot reset a terminal
 status. Events from old runs, internal subagent sessions, and finalized turns are
-ignored. If the turn ends during recall or summarization, the row reports
-`recall outcome unavailable` or `summary outcome unavailable`. Prechecks that
-skip automatic recall produce no row. Older hosts without the optional agent
-event API continue to support the existing tool activity display.
+ignored. If the turn ends during a stage, the row reports
+`decision outcome unavailable`, `recall outcome unavailable`, or
+`summary outcome unavailable`. Prechecks that emit no event produce no row.
+Older hosts without the optional agent event API continue to support the
+existing tool activity display.
+
+### Skill Harness activity
+
+Skill Harness progress comes from `skill-harness.pipeline` events on
+`plugin:skill-harness`. When the optional Decision gate runs, the row shows
+`decision · evaluating`, then `decision · route` with a validated probability
+and threshold when available, or `decision · fallback` with a recognized
+reason. A completed pipeline carries the decision alongside the selected
+skills or `no relevant skills`.
+
+```text
+💡 skill-harness ▾ ✔ [380ms]
+    ⊹ 1 skill selected: weather (.91) · decision (0.92 >= 0.50)
+```
+
+A skipped pipeline shows its duration when available and a fixed reason:
+`skill routing skipped: decision (0.08 < 0.50)`,
+`skill routing skipped: decision fallback (timeout, < minTriggerChars)`,
+`skill routing skipped: below minChars`, or
+`skill routing skipped: below minTriggerChars`. Fallback details are limited
+to `timeout`, `unavailable`, `error`, and `invalid response`. An unknown
+fallback reason is omitted, and a skip with no recognized explanation shows
+`skill selection skipped`. With no Decision events, regular routing progress
+and completion have no Decision note.
 
 ### Learned-skill notice
 

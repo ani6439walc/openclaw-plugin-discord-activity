@@ -1,4 +1,10 @@
 import type { AgentPipelineEvent, ToolEntry } from "./types.js";
+import {
+  decisionFallbackLabel,
+  formatDecisionComparison,
+  lengthFloorLabel,
+  validatedDecisionNote,
+} from "./decision-gate-status.js";
 
 export const SKILL_HARNESS_EVENT_STREAM = "plugin:skill-harness";
 export const SKILL_HARNESS_EVENT_KIND = "skill-harness.pipeline";
@@ -165,6 +171,41 @@ function formatPipelineCompletedResult(
   return `${count} ${unit} selected: ${names}${confBadge}`;
 }
 
+function formatDecisionParams(
+  data: Record<string, unknown>,
+): Record<string, string> | undefined {
+  if (data.state === "started") return { status: "decision · evaluating" };
+  if (data.state !== "completed") return;
+  if (data.decision === "allow") {
+    const comparison = formatDecisionComparison(data, ">=");
+    return {
+      status: `decision · route${comparison}`,
+      _decisionNote: `decision${comparison}`,
+    };
+  }
+  if (data.decision === "fallback") {
+    const label = decisionFallbackLabel(data.decisionReason ?? data.reason);
+    const detail = label ? ` (${label})` : "";
+    return {
+      status: `decision · fallback${detail}`,
+      _decisionNote: `decision fallback${detail}`,
+    };
+  }
+}
+
+function formatPipelineSkippedResult(data: Record<string, unknown>): string {
+  if (data.decision === "skip" || data.reason === "below_threshold") {
+    return `skill routing skipped: decision${formatDecisionComparison(data, "<")}`;
+  }
+  if (data.decision === "fallback") {
+    const label = decisionFallbackLabel(data.decisionReason);
+    return `skill routing skipped: decision fallback (${label ? `${label}, ` : ""}< minTriggerChars)`;
+  }
+  const label =
+    lengthFloorLabel(data.reason) ?? lengthFloorLabel(data.decisionReason);
+  return label ? `skill routing skipped: ${label}` : "skill selection skipped";
+}
+
 export function updateSkillHarnessEntry(
   existingEntry: ToolEntry | undefined,
   event: AgentPipelineEvent,
@@ -195,8 +236,26 @@ export function updateSkillHarnessEntry(
   const activityHistory = existingEntry?.activityErrors
     ? { activityErrors: existingEntry.activityErrors }
     : {};
+  const decisionNote = validatedDecisionNote(
+    existingEntry?.params?._decisionNote,
+  );
+  const decisionMetadata = decisionNote ? { _decisionNote: decisionNote } : {};
 
-  if (phase === "pipeline" && state === "started") {
+  if (phase === "decision") {
+    const params = formatDecisionParams(data);
+    if (!params) return;
+    return {
+      toolCallId: SKILL_HARNESS_TOOL,
+      toolName: SKILL_HARNESS_TOOL,
+      status: "pending",
+      startedAtMs,
+      ...activityHistory,
+      params: { ...existingEntry?.params, ...params },
+    };
+  }
+
+  const isSkipped = state === "skipped" || data.status === "skipped";
+  if (phase === "pipeline" && state === "started" && !isSkipped) {
     return {
       toolCallId: SKILL_HARNESS_TOOL,
       toolName: SKILL_HARNESS_TOOL,
@@ -205,11 +264,12 @@ export function updateSkillHarnessEntry(
       ...activityHistory,
       params: {
         status: "selecting skills",
+        ...decisionMetadata,
       },
     };
   }
 
-  if (phase === "pipeline" && (state === "completed" || state === "skipped")) {
+  if (phase === "pipeline" && (state === "completed" || isSkipped)) {
     const durationMs =
       typeof data.durationMs === "number" &&
       Number.isFinite(data.durationMs) &&
@@ -219,7 +279,7 @@ export function updateSkillHarnessEntry(
           ? Math.max(0, observedAtMs - existingEntry.startedAtMs)
           : undefined;
 
-    if (state === "skipped" || data.status === "skipped") {
+    if (isSkipped) {
       return {
         toolCallId: SKILL_HARNESS_TOOL,
         toolName: SKILL_HARNESS_TOOL,
@@ -228,7 +288,8 @@ export function updateSkillHarnessEntry(
         durationMs,
         ...activityHistory,
         params: {
-          result: "skill selection skipped",
+          result: formatPipelineSkippedResult(data),
+          ...decisionMetadata,
         },
       };
     }
@@ -254,7 +315,8 @@ export function updateSkillHarnessEntry(
       durationMs,
       ...activityHistory,
       params: {
-        result,
+        result: decisionNote ? `${result} · ${decisionNote}` : result,
+        ...decisionMetadata,
       },
     };
   }
@@ -336,6 +398,7 @@ export function updateSkillHarnessEntry(
       status,
       _selectedSkills: nextSkills,
       _confidence: nextConfidence,
+      ...decisionMetadata,
     },
   };
 }

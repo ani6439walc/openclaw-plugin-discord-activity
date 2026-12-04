@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderStatusContent } from "./render.js";
 import {
   finishPendingSkillHarness,
   getSkillHarnessPipelineSessionKey,
@@ -24,7 +25,251 @@ function makePipelineEvent(
   };
 }
 
+function renderEntry(entry: ToolEntry | undefined) {
+  return renderStatusContent(entry ? [entry] : [], false);
+}
+
+function plainEntry(entry: ToolEntry | undefined) {
+  return renderEntry(entry).replaceAll(/\u001b\[[0-9;]*m/g, "");
+}
+
 describe("skill-harness status lifecycle", () => {
+  it("keeps an allowed decision through the pipeline and renders it with the selected skill", () => {
+    let entry = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("decision", "started"),
+      1_000,
+    );
+    expect(plainEntry(entry)).toContain("    ⊹ decision · evaluating\n");
+    entry = updateSkillHarnessEntry(
+      entry,
+      makePipelineEvent("decision", "completed", {
+        decision: "allow",
+        probability: 0.92,
+        threshold: 0.5,
+        reason: "private-reason",
+        _decisionNote: "private-note",
+      }),
+      1_010,
+    );
+    expect(plainEntry(entry)).toContain(
+      "    ⊹ decision · route (0.92 >= 0.50)\n",
+    );
+    expect(renderEntry(entry)).not.toMatch(/_decisionNote|private-/);
+    for (const event of [
+      makePipelineEvent("pipeline", "started"),
+      makePipelineEvent("name-match", "completed", { result: ["foo"] }),
+      makePipelineEvent("search", "completed", { candidateCount: 1 }),
+      makePipelineEvent("rerank", "completed", {
+        confidence: 0.91,
+        selectedSkills: ["foo"],
+      }),
+      makePipelineEvent("pipeline", "completed", { durationMs: 150 }),
+    ]) {
+      entry = updateSkillHarnessEntry(entry, event, 1_150);
+      expect(entry?.params._decisionNote).toBe("decision (0.92 >= 0.50)");
+      expect(renderEntry(entry)).not.toContain("_decisionNote");
+    }
+    expect(plainEntry(entry)).toContain(
+      "💡 skill-harness ▾ ✔ [150ms]\n    ⊹ 1 skill selected: foo (.91) · decision (0.92 >= 0.50)\n",
+    );
+  });
+
+  it.each([
+    [{ probability: 1, threshold: 0 }, " (1.00 >= 0.00)"],
+    [{ probability: "0.92", threshold: 0.5 }, ""],
+    [{ probability: 0.92, threshold: NaN }, ""],
+    [{ probability: -0.1, threshold: 0.5 }, ""],
+    [{ probability: 0.92, threshold: 1.01 }, ""],
+    [{ probability: Infinity, threshold: 0.5 }, ""],
+  ])(
+    "validates both numbers for an allowed decision %j",
+    (numbers, comparison) => {
+      const entry = updateSkillHarnessEntry(
+        undefined,
+        makePipelineEvent("decision", "completed", {
+          decision: "allow",
+          ...numbers,
+        }),
+        1_000,
+      );
+      expect(entry?.status).toBe("pending");
+      expect(plainEntry(entry)).toContain(
+        `    ⊹ decision · route${comparison}\n`,
+      );
+    },
+  );
+
+  it.each([
+    ["timeout", "timeout"],
+    ["unavailable", "unavailable"],
+    ["error", "error"],
+    ["invalid", "invalid response"],
+    ["missing_runtime", ""],
+    ["private-decision-reason", ""],
+    [undefined, ""],
+  ])(
+    "renders safe fallback proceed and skip labels for %s",
+    (decisionReason, label) => {
+      const data = {
+        decision: "fallback",
+        reason: "private-reason",
+        decisionReason,
+      };
+      const decision = updateSkillHarnessEntry(
+        undefined,
+        makePipelineEvent("decision", "completed", data),
+        1_000,
+      );
+      expect(plainEntry(decision)).toContain(
+        `    ⊹ decision · fallback${label ? ` (${label})` : ""}\n`,
+      );
+      const completed = updateSkillHarnessEntry(
+        decision,
+        makePipelineEvent("pipeline", "completed", { durationMs: 20 }),
+        1_020,
+      );
+      expect(plainEntry(completed)).toContain(
+        `[20ms]\n    ⊹ no relevant skills · decision fallback${label ? ` (${label})` : ""}\n`,
+      );
+      const skipped = updateSkillHarnessEntry(
+        decision,
+        makePipelineEvent("pipeline", "completed", {
+          ...data,
+          status: "skipped",
+          durationMs: 50,
+        }),
+        1_050,
+      );
+      expect(plainEntry(skipped)).toContain(
+        `[50ms]\n    ⊹ skill routing skipped: decision fallback (${label ? `${label}, ` : ""}< minTriggerChars)\n`,
+      );
+      for (const entry of [decision, completed, skipped]) {
+        expect(renderEntry(entry)).not.toMatch(
+          /_decisionNote|private-|missing_runtime/,
+        );
+      }
+    },
+  );
+
+  it("recognizes the fallback reason alias for Decision progress", () => {
+    const entry = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("decision", "completed", {
+        decision: "fallback",
+        reason: "timeout",
+      }),
+      1_000,
+    );
+    expect(plainEntry(entry)).toContain(
+      "    ⊹ decision · fallback (timeout)\n",
+    );
+  });
+
+  it("keeps the decision visible when selected skill names are truncated", () => {
+    const decision = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("decision", "completed", {
+        decision: "allow",
+        probabilityTrue: 0.92,
+        threshold: 0.5,
+      }),
+      1_000,
+    );
+    const completed = updateSkillHarnessEntry(
+      decision,
+      makePipelineEvent("pipeline", "completed", {
+        result: ["very-long-skill-name-".repeat(8)],
+        durationMs: 100,
+      }),
+      1_100,
+    );
+    expect(plainEntry(completed)).toMatch(
+      /1 skill selected: very-long-skill-name-.*\.\.\. \(\+\d+ chars\) · decision \(0\.92 >= 0\.50\)\n/,
+    );
+    expect(renderEntry(completed)).not.toContain("_decisionNote");
+  });
+
+  it("does not carry an unrecognized note from existing entry metadata", () => {
+    const started = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("pipeline", "started"),
+      1_000,
+    )!;
+    started.params._decisionNote =
+      "decision fallback (private-provider-reason)";
+    const completed = updateSkillHarnessEntry(
+      started,
+      makePipelineEvent("pipeline", "completed", { durationMs: 40 }),
+      1_040,
+    );
+    expect(plainEntry(completed)).toContain("    ⊹ no relevant skills\n");
+    expect(renderEntry(completed)).not.toMatch(
+      /private-provider-reason|_decisionNote/,
+    );
+  });
+
+  it.each([
+    [
+      { decision: "skip", probability: 0.08, threshold: 0.5 },
+      "skill routing skipped: decision (0.08 < 0.50)",
+    ],
+    [
+      { reason: "below_threshold", probability: 0.08, threshold: 0.5 },
+      "skill routing skipped: decision (0.08 < 0.50)",
+    ],
+    [
+      { decision: "skip", probability: 0.08, threshold: "0.50" },
+      "skill routing skipped: decision",
+    ],
+    [{ reason: "below_min_chars" }, "skill routing skipped: below minChars"],
+    [
+      { decisionReason: "below_min_chars" },
+      "skill routing skipped: below minChars",
+    ],
+    [
+      { reason: "below_min_trigger_chars" },
+      "skill routing skipped: below minTriggerChars",
+    ],
+    [
+      { decisionReason: "below_min_trigger_chars" },
+      "skill routing skipped: below minTriggerChars",
+    ],
+    [
+      { reason: "private-reason", decisionReason: "private-decision-reason" },
+      "skill selection skipped",
+    ],
+    [{}, "skill selection skipped"],
+  ])("renders exact terminal skip status and timing for %j", (data, label) => {
+    const entry = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("pipeline", "skipped", {
+        ...data,
+        durationMs: 35,
+      }),
+      1_035,
+    );
+    expect(plainEntry(entry)).toContain(
+      `💡 skill-harness ▾ ✔ [35ms]\n    ⊹ ${label}\n`,
+    );
+    expect(renderEntry(entry)).not.toMatch(/private-|_decisionNote/);
+  });
+
+  it("ignores unsupported decision outcomes and private error details", () => {
+    const started = updateSkillHarnessEntry(
+      undefined,
+      makePipelineEvent("decision", "started"),
+      1_000,
+    );
+    const event = makePipelineEvent("decision", "completed", {
+      decision: "private-outcome",
+      status: "error",
+      reason: "private-reason",
+      error: "private-error",
+    });
+    expect(updateSkillHarnessEntry(started, event, 1_020)).toBeUndefined();
+  });
+
   it("initializes to pending selecting skills on pipeline started", () => {
     const event = makePipelineEvent("pipeline", "started");
     const entry = updateSkillHarnessEntry(undefined, event, 1_000);
