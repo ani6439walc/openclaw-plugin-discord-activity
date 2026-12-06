@@ -45,6 +45,7 @@ export const { store: defaultStore, orphans: defaultOrphans } = (activityGlobal[
 
 function resetSessionState(session: SessionEntry) {
   session.toolHistory = [];
+  session.statusCardRecovery = undefined;
   session.statusCreateNonce = undefined;
   session.lastRenderedContent = undefined;
   session.contentDeliveryUncertain = undefined;
@@ -500,22 +501,8 @@ export async function updateStatusMessage(
 
     if (isEmptyStatusContent(content)) return;
 
-    const isNewMessage = !session.statusMessageId;
-
-    if (isNewMessage && session.finalized && !isFinal) {
-      logger.debug(
-        "[update_status_message] skip non-final create for finalized session.",
-        {
-          contextKey: session.contextKey,
-          ownerSessionKey: session.ownerSessionKey,
-        },
-      );
-      return;
-    }
-
     const operationGetToken = memoizeTokenForOperation(getToken);
-
-    if (isNewMessage) {
+    async function createCard(): Promise<void> {
       const isRetryingUncertainCreate = session.statusCreateNonce !== undefined;
       const createNonce = session.statusCreateNonce ?? createMessageNonce();
       const replyToId =
@@ -557,6 +544,9 @@ export async function updateStatusMessage(
       }
 
       if (result.outcome !== "applied" || !result.messageId) {
+        // A deleted reply target or channel cannot be repaired by more POSTs.
+        if (session.statusCardRecovery && result.status === 404)
+          session.statusCardRecovery = "exhausted";
         return;
       }
 
@@ -583,42 +573,26 @@ export async function updateStatusMessage(
         );
       }
 
-      if (isRetryingUncertainCreate) {
-        const reconcileResult = await editDiscordStatusMessageWithResult(
-          operationGetToken,
-          session.channelId,
-          session.statusMessageId,
-          content,
-          session.accountId,
-        );
-        if (
-          !isExpectedCurrentSession() ||
-          session.statusMessageId !== result.messageId
-        ) {
-          return;
-        }
-        if (reconcileResult.outcome === "applied") {
-          session.lastRenderedContent = content;
-          session.contentDeliveryUncertain = false;
-          commitDisplayState(session, displayState, "applied");
-          logger.debug("reconciled status message after uncertain create.");
-        } else if (reconcileResult.outcome === "uncertain") {
-          session.contentDeliveryUncertain = true;
-          commitDisplayState(session, displayState, "uncertain");
-        }
-        return;
+      if (!isRetryingUncertainCreate) {
+        session.lastRenderedContent = content;
+        session.contentDeliveryUncertain = false;
+        commitDisplayState(session, displayState, "applied");
       }
-
-      session.lastRenderedContent = content;
-      session.contentDeliveryUncertain = false;
-      commitDisplayState(session, displayState, "applied");
-      return;
     }
 
     if (!session.statusMessageId) {
-      return;
+      if (
+        (session.finalized && (!isFinal || session.statusCardRecovery)) ||
+        session.statusCardRecovery === "exhausted"
+      )
+        return;
+      await createCard();
+      // A nonce replay can return an earlier payload. Reconcile it through the
+      // same edit path as an existing card, including Unknown Message recovery.
+      if (!isExpectedCurrentSession() || !session.contentDeliveryUncertain)
+        return;
     }
-
+    if (!session.statusMessageId) return;
     if (
       session.lastRenderedContent === content &&
       !session.contentDeliveryUncertain
@@ -637,9 +611,35 @@ export async function updateStatusMessage(
       session.accountId,
     );
 
-    if (!isExpectedCurrentSession() || session.statusMessageId !== messageId) {
+    if (session.statusMessageId !== messageId) return;
+    if (result.reason === "unknown-message") {
+      session.statusMessageId = undefined;
+      session.statusCreateNonce = undefined;
+      session.lastRenderedContent = undefined;
+      session.contentDeliveryUncertain = undefined;
+      session.statusCardRecovery = session.statusCardRecovery
+        ? "exhausted"
+        : "attempted";
+      if (!isExpectedCurrentSession()) return;
+      logger.info("Discord status message is missing.", {
+        contextKey: session.contextKey,
+        generation: session.generation,
+        messageId,
+        finalized: session.finalized,
+        recovery: session.statusCardRecovery,
+      });
+      // Terminal cleanup retains the normal handoff window for queued replies.
+      if (
+        !session.finalized &&
+        !isFinal &&
+        session.statusCardRecovery === "attempted" &&
+        defaultStore.hasVisibleStatusState(session)
+      ) {
+        await createCard();
+      }
       return;
     }
+    if (!isExpectedCurrentSession()) return;
 
     if (result.outcome === "applied") {
       session.lastRenderedContent = content;

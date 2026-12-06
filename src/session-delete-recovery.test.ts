@@ -55,6 +55,77 @@ describe("Discord status deletion recovery", () => {
     expect(session.monotonicSafetyFloor).toBeUndefined();
   });
 
+  it("forgets a missing card before POST, then bounds losses across queued updates", async () => {
+    const session = createMockSessionEntry({
+      statusMessageId: "original",
+      toolHistory: [createToolEntry()],
+    });
+    defaultStore.sessions.set(session.contextKey, session);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push(`${init.method} ${url.split("/").at(-1)}`);
+        if (init.method === "PATCH")
+          return jsonResponse({ message: "Unknown Message", code: 10008 }, 404);
+        expect(session.statusMessageId).toBeUndefined();
+        expect(session.lastRenderedContent).toBeUndefined();
+        const body = JSON.parse(String(init.body));
+        expect(body.content).toContain("bash");
+        expect(body.message_reference.message_id).toBe(session.userMessageId);
+        return jsonResponse({ id: "replacement" });
+      }),
+    );
+    const update = () => updateStatusMessage(session, () => "token");
+    await Promise.all([update(), update()]);
+    expect(session.statusMessageId).toBe("replacement");
+    session.toolHistory.push(
+      createToolEntry({ toolCallId: "another", toolName: "read" }),
+    );
+    await Promise.all([update(), update(), update()]);
+    expect(session.statusMessageId).toBeUndefined();
+    expect(calls).toEqual([
+      "PATCH original",
+      "POST messages",
+      "PATCH replacement",
+    ]);
+  });
+
+  it("recovers a missing nonce replay with a new nonce and the latest content", async () => {
+    const session = createMockSessionEntry({
+      statusCreateNonce: "uncertain-create",
+      toolHistory: [createToolEntry()],
+    });
+    defaultStore.sessions.set(session.contextKey, session);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: "replay" }))
+      .mockResolvedValueOnce(jsonResponse({ code: 10008 }, 404))
+      .mockResolvedValueOnce(jsonResponse({ id: "fresh" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await updateStatusMessage(session, () => "token");
+    const [replay, patch, fresh] = fetchMock.mock.calls;
+    expect(patch[0]).toMatch(/messages\/replay$/);
+    expect(JSON.parse(replay[1].body).nonce).toBe("uncertain-create");
+    expect(JSON.parse(fresh[1].body).nonce).not.toBe("uncertain-create");
+    expect(session.lastRenderedContent).toBe(JSON.parse(fresh[1].body).content);
+    expect(session.statusMessageId).toBe("fresh");
+    expect(session.contentDeliveryUncertain).toBe(false);
+  });
+
+  it("does not post into an unknown channel", async () => {
+    const session = createMockSessionEntry({
+      statusMessageId: "card",
+      toolHistory: [createToolEntry()],
+    });
+    defaultStore.sessions.set(session.contextKey, session);
+    const fetchMock = vi.fn(async () => jsonResponse({ code: 10003 }, 404));
+    vi.stubGlobal("fetch", fetchMock);
+    await updateStatusMessage(session, () => "token");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(session.statusMessageId).toBe("card");
+  });
+
   it.each([401, 403])(
     "does not schedule delayed recovery for HTTP %s",
     async (status) => {

@@ -114,6 +114,98 @@ describe("plugin", () => {
     );
   });
 
+  it("recovers a queued user turn after a deleted card and a missed settlement", async () => {
+    mockApi.pluginConfig = { messageReaction: { enabled: false } };
+    const waitForRun = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "pending" })
+      .mockResolvedValueOnce({ status: "timeout" })
+      .mockResolvedValueOnce({
+        status: "ok",
+        yielded: true,
+        livenessState: "paused",
+      })
+      .mockResolvedValueOnce({ status: "error", pendingError: true })
+      .mockRejectedValueOnce(new Error("snapshot unavailable"))
+      .mockResolvedValueOnce({ status: "ok", endedAt: Date.now() });
+    mockApi.runtime = {
+      subagent: { waitForRun },
+    } as unknown as OpenClawPluginApi["runtime"];
+    plugin.register(mockApi);
+    const hook = (name: string) =>
+      vi
+        .mocked(mockApi.on)
+        .mock.calls.find(([registered]) => registered === name)![1] as (
+        event: object,
+        ctx: object,
+      ) => Promise<unknown>;
+    const sessionKey = "agent:main:discord:channel:123";
+    const ctx = {
+      sessionKey,
+      runId: "old",
+      channelId: "discord",
+      trigger: "user",
+    };
+    const next = { ...ctx, runId: "next" };
+    let posts = 0;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push(`${init.method} ${url.split("/").at(-1)}`);
+        if (init.method === "PATCH")
+          return Response.json({ code: 10008 }, { status: 404 });
+        if (init.method === "DELETE")
+          return new Response(null, { status: 204 });
+        return Response.json({ id: `card-${++posts}` });
+      }),
+    );
+    await hook("message_received")(
+      { messageId: "user", metadata: { to: "channel:123" } },
+      ctx,
+    );
+    const old = defaultStore.sessions.get("discord:channel:123")!;
+    for (const toolCallId of ["a", "b", "c"]) {
+      await hook("before_tool_call")(
+        { toolCallId, toolName: "read", params: {} },
+        { ...ctx, toolName: "read" },
+      );
+      await old.pendingOp;
+    }
+    expect(old.statusMessageId).toBeUndefined();
+    expect(calls).toEqual([
+      "POST messages",
+      "PATCH card-1",
+      "POST messages",
+      "PATCH card-2",
+    ]);
+    for (let i = 0; i < 5; i++) {
+      await hook("before_agent_reply")({ cleanedBody: "overlap" }, next);
+      expect(defaultStore.sessions.get(old.contextKey)).toBe(old);
+    }
+    await hook("before_agent_reply")({ cleanedBody: "next turn" }, next);
+    expect(waitForRun.mock.calls).toEqual(
+      Array(6).fill([{ runId: "old", timeoutMs: 0 }]),
+    );
+    const replacement = defaultStore.sessions.get(old.contextKey)!;
+    expect(replacement.generation).toBe(2);
+    expect(replacement.supersededRunIds).toContain("old");
+    await hook("before_tool_call")(
+      { toolCallId: "late", toolName: "read", params: {} },
+      { ...ctx, toolName: "read" },
+    );
+    await hook("before_tool_call")(
+      { toolCallId: "new", toolName: "exec", params: {} },
+      { ...next, toolName: "exec" },
+    );
+    await replacement.pendingOp;
+    expect(replacement.toolHistory.map((tool) => tool.toolCallId)).toEqual([
+      "new",
+    ]);
+    expect(replacement.statusMessageId).toBe("card-3");
+    expect(calls.slice(4)).toEqual(["POST messages"]);
+  });
+
   it("omits the reaction hook when explicitly disabled", () => {
     mockApi.pluginConfig = {
       messageReaction: { enabled: false },

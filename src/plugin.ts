@@ -74,6 +74,25 @@ export default definePluginEntry({
     const handlers = createHookHandlers({
       store: defaultStore,
       orphans: defaultOrphans,
+      isRunSettled: async (runId) => {
+        const result = await api.runtime.subagent.waitForRun({
+          runId,
+          timeoutMs: 0,
+        });
+        const terminal =
+          result.status === "ok" ||
+          result.status === "error" ||
+          (result.status === "timeout" &&
+            result.endedAt !== undefined &&
+            result.stopReason === "timeout");
+        return (
+          terminal &&
+          !result.pendingError &&
+          !result.retryableTransportError &&
+          !result.yielded &&
+          result.livenessState !== "paused"
+        );
+      },
       getToken: (accountId?: string) =>
         resolveDiscordToken(readCurrentHostConfig(api), { accountId }).token,
       config,
