@@ -52,6 +52,7 @@ function resetSessionState(session: SessionEntry) {
   session.monotonicSafetyFloor = undefined;
   session.finalized = false;
   session.compactionActive = false;
+  session.compactionDepth = 0;
   session.overflowRecoveryPending = false;
 }
 

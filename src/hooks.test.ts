@@ -2167,6 +2167,146 @@ describe("createHookHandlers", () => {
     });
   });
 
+  describe("compaction progress", () => {
+    const contextKey = "discord:channel:123";
+    const ctx = { sessionKey: `agent:main:${contextKey}`, runId: "run_1" };
+    const before = () => handlers.onBeforeCompaction({ messageCount: 42 }, ctx);
+    const after = () =>
+      handlers.onAfterCompaction({ messageCount: 10, compactedCount: 32 }, ctx);
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      await handlers.onMessageReceived(
+        { messageId: "user_msg_1", metadata: { to: "channel:123" } },
+        { ...ctx, channelId: "discord" },
+      );
+    });
+
+    it("renders one pending row until the outer compaction finishes", async () => {
+      const session = store.sessions.get(contextKey)!;
+      const fetchMock = vi.mocked(fetch);
+      await before();
+      const firstRender = session.lastRenderedContent;
+      expect(stripAnsi(firstRender ?? "")).toContain("🗜️ compaction ▾ ←");
+      fetchMock.mockClear();
+
+      await vi.advanceTimersByTimeAsync(500);
+      await before();
+      expect(session.compactionDepth).toBe(2);
+      expect(session.toolHistory).toMatchObject([
+        { toolCallId: "compaction:1", status: "pending" },
+      ]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await after();
+      expect(session).toMatchObject({
+        compactionEpoch: 1,
+        compactionActive: true,
+        compactionDepth: 1,
+        finalized: false,
+        lastRenderedContent: firstRender,
+        toolHistory: [{ toolCallId: "compaction:1", status: "pending" }],
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(500);
+      await after();
+      expect(session).toMatchObject({
+        compactionActive: false,
+        compactionDepth: 0,
+        overflowRecoveryPending: false,
+        finalized: false,
+        toolHistory: [
+          { toolCallId: "compaction:1", status: "completed", durationMs: 2000 },
+        ],
+      });
+      expect(stripAnsi(session.lastRenderedContent ?? "")).toContain(
+        "🗜️ compaction ▾ ✔ [2s]",
+      );
+      expect(countCalls(fetchMock, "PATCH", /\/messages\/status_1$/)).toBe(1);
+    });
+
+    it.each(["tool call", "terminal success", "terminal error"] as const)(
+      "closes unfinished nested compaction on %s",
+      async (recovery) => {
+        const session = store.sessions.get(contextKey)!;
+        await before();
+        await before();
+        await after();
+        await vi.advanceTimersByTimeAsync(300);
+
+        if (recovery === "tool call") {
+          const tool = { toolName: "bash", toolCallId: "call_1" };
+          await handlers.onBeforeToolCall(
+            { ...tool, params: {} },
+            { ...ctx, ...tool },
+          );
+        } else {
+          const result =
+            recovery === "terminal success"
+              ? { success: true }
+              : { success: false, error: "Compaction failed" };
+          await handlers.onAgentEnd(result, ctx);
+          expect(session.compactionActive).toBe(true);
+          await settleRun(handlers, result, ctx);
+        }
+        expect(session.compactionActive).toBe(false);
+        expect(session.compactionDepth).toBe(0);
+        expect(session.finalized).toBe(recovery !== "tool call");
+        expect(
+          session.toolHistory.filter(
+            (entry) => entry.toolName === "compaction",
+          ),
+        ).toMatchObject([
+          {
+            toolCallId: "compaction:1",
+            status: recovery === "terminal error" ? "error" : "completed",
+            durationMs: 300,
+          },
+        ]);
+        await after();
+        expect(session.compactionDepth).toBe(0);
+      },
+    );
+
+    it("clears nested depth on retirement and starts the successor at zero", async () => {
+      const retired = store.sessions.get(contextKey)!;
+      await before();
+      await before();
+      await handlers.onMessageReceived(
+        { messageId: "user_msg_2", metadata: { to: "channel:123" } },
+        { ...ctx, channelId: "discord", runId: "run_2" },
+      );
+      await retired.pendingOp;
+      const successor = store.sessions.get(contextKey)!;
+      expect(successor).not.toBe(retired);
+      for (const session of [retired, successor]) {
+        expect(session).toMatchObject({
+          compactionDepth: 0,
+          compactionActive: false,
+          toolHistory: [],
+        });
+      }
+    });
+
+    it("keeps separate completed entries for sequential compactions", async () => {
+      await before();
+      await vi.advanceTimersByTimeAsync(100);
+      await after();
+      await before();
+      await vi.advanceTimersByTimeAsync(200);
+      await after();
+      expect(store.sessions.get(contextKey)).toMatchObject({
+        compactionActive: false,
+        compactionDepth: 0,
+        compactionEpoch: 2,
+        toolHistory: [
+          { toolCallId: "compaction:1", status: "completed", durationMs: 100 },
+          { toolCallId: "compaction:2", status: "completed", durationMs: 200 },
+        ],
+      });
+    });
+  });
+
   describe("onAgentEnd", () => {
     it("skips subagent sessions", async () => {
       const consoleSpy = vi

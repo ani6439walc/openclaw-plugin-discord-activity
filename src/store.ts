@@ -132,6 +132,8 @@ export function createSessionStore() {
       steeredRunIds: new Set(),
       lastRenderedContent: undefined,
       finalized: false,
+      compactionActive: false,
+      compactionDepth: 0,
       toolHistory: [],
     };
     sessions.set(contextKey, created);

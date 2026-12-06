@@ -70,6 +70,7 @@ export type SessionEntry = {
   monotonicSafetyFloor?: StatusDisplayState;
   finalized?: boolean;
   compactionActive?: boolean;
+  compactionDepth?: number;
   compactionEpoch?: number;
   overflowRecoveryPending?: boolean;
   toolHistory: ToolEntry[];
