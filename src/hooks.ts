@@ -228,6 +228,8 @@ export function createHookHandlers(deps: HookDeps) {
       status,
       ...(durationMs === undefined ? {} : { durationMs }),
     });
+    session.compactionActive = false;
+    session.compactionDepth = 0;
   }
   function renderedContent(
     session: SessionEntry,
@@ -360,6 +362,8 @@ export function createHookHandlers(deps: HookDeps) {
         ...(activeSession.runId ? [activeSession.runId] : []),
       ]),
       finalized: false,
+      compactionActive: false,
+      compactionDepth: 0,
       overflowRecoveryPending: false,
       steeredRunIds: new Set(),
       toolHistory: [],
@@ -683,7 +687,6 @@ export function createHookHandlers(deps: HookDeps) {
     }
     if (session.compactionActive) {
       finishCompactionEntry(session, "completed");
-      session.compactionActive = false;
     }
 
     if (!toolCallId) return;
@@ -1086,7 +1089,6 @@ export function createHookHandlers(deps: HookDeps) {
       )
         return;
       if (session.compactionActive) {
-        session.compactionActive = false;
         finishCompactionEntry(session, failure.success ? "completed" : "error");
       }
       clearOverflowRecoveryState(session);
@@ -1133,11 +1135,18 @@ export function createHookHandlers(deps: HookDeps) {
       return;
 
     clearOverflowRecoveryState(session);
-    session.compactionActive = true;
-    session.compactionEpoch = (session.compactionEpoch ?? 0) + 1;
     session.finalized = false;
     clearSessionTimer(session);
     clearMaxDisplayTimer(session);
+
+    // A context engine can delegate to the runtime inside its own compaction.
+    if (session.compactionActive) {
+      session.compactionDepth = Math.max(1, session.compactionDepth ?? 1) + 1;
+      return;
+    }
+    session.compactionActive = true;
+    session.compactionDepth = 1;
+    session.compactionEpoch = (session.compactionEpoch ?? 0) + 1;
 
     const failureIndex = session.toolHistory.findIndex(
       (entry) => entry.toolCallId === "agent" && entry.toolName === "agent",
@@ -1171,10 +1180,14 @@ export function createHookHandlers(deps: HookDeps) {
     if (!session || session.finalized || !bindSessionRun(session, ctx.runId))
       return;
     if (!session.compactionActive) return;
+    const depth = session.compactionDepth ?? 1;
+    if (depth > 1) {
+      session.compactionDepth = depth - 1;
+      return;
+    }
 
     finishCompactionEntry(session, "completed");
     clearOverflowRecoveryState(session);
-    session.compactionActive = false;
     session.finalized = false;
     await updateSessionStatus(session, false);
   }
