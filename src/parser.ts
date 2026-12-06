@@ -9,6 +9,25 @@ export function isDiscordContext(ctx: MessageContext): boolean {
   );
 }
 
+export function isInternalActivityRun(runId: string | undefined): boolean {
+  return (
+    runId?.startsWith("skill-workshop-review:") === true ||
+    runId?.startsWith("skill-harness-review-") === true
+  );
+}
+
+export function isInternalActivityContext(ctx: {
+  sessionKey?: string;
+  runId?: string;
+  sessionId?: string;
+}): boolean {
+  return (
+    isInternalSessionKey(ctx.sessionKey) ||
+    isInternalActivityRun(ctx.runId) ||
+    ctx.sessionId?.startsWith("internal-session-effects-") === true
+  );
+}
+
 export function isInternalSessionKey(sessionKey: string | undefined): boolean {
   return (
     sessionKey?.includes(":active-memory:") === true ||

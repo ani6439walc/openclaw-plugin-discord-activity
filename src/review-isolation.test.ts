@@ -109,6 +109,102 @@ describe("Skill Harness background review isolation", () => {
     },
   );
 
+  it.each([
+    { runId: "skill-workshop-review:abc" },
+    { runId: "skill-harness-review-abc" },
+    { sessionId: "internal-session-effects-abc", runId: "ordinary-id" },
+  ])(
+    "ignores shared-channel background identity %j before binding an unbound parent",
+    async (identity) => {
+      const { handlers, parent, orphans, fetchMock } = await setup("active");
+      parent.runId = undefined;
+      parent.activeRunIds?.clear();
+      const snapshot = structuredClone(parent);
+      const ctx = {
+        sessionKey: parentSessionKey,
+        channelId: "discord",
+        ...identity,
+      };
+      const tool = { toolCallId: "review-tool", toolName: "read", params: {} };
+      const toolCtx = { ...ctx, toolName: tool.toolName };
+      await handlers.onMessageReceived(
+        { messageId: "background", metadata: { to: "channel:123" } },
+        ctx,
+      );
+      await handlers.onBeforeAgentReply({ cleanedBody: "review" }, ctx);
+      await handlers.onBeforeToolCall(tool, toolCtx);
+      await handlers.onAfterToolCall(tool, toolCtx);
+      await handlers.onBeforeCompaction({ messageCount: 10 }, ctx);
+      await handlers.onAgentEnd(
+        { success: false, error: "context overflow" },
+        ctx,
+      );
+      await handlers.onSkillHarnessPipelineEvent({
+        ...ctx,
+        stream: "plugin:skill-harness",
+        data: {
+          kind: "skill-harness.pipeline",
+          phase: "pipeline",
+          state: "completed",
+        },
+      });
+      await handlers.onHindsightMemoryPipelineEvent({
+        ...ctx,
+        stream: "plugin:hindsight-memory",
+        data: {
+          kind: "hindsight-memory.recall",
+          recallId: "x",
+          state: "started",
+        },
+      });
+      await handlers.onAgentLifecycleEvent({
+        ...ctx,
+        stream: "lifecycle",
+        data: { phase: "end", executionSettled: true },
+      });
+      expect(parent).toEqual(snapshot);
+      expect(store.contexts.get(contextKey)?.userMessageId).toBe(
+        "parent-message",
+      );
+      expect(orphans.get(tool.toolCallId)).toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+      await handlers.onBeforeAgentReply(
+        { cleanedBody: "real turn" },
+        { ...ctx, sessionId: "user-session", runId: "real" },
+      );
+      expect(parent.runId).toBe("real");
+    },
+  );
+
+  it("ignores overflow from an event-only internal attempt before the parent has a run ID", async () => {
+    const { handlers, parent } = await setup("active");
+    parent.runId = undefined;
+    await handlers.onAgentEnd(
+      {
+        runId: "skill-workshop-review:x",
+        success: false,
+        error: "context overflow",
+      },
+      { sessionKey: parentSessionKey },
+    );
+    expect(parent.overflowRecoveryPending).toBeFalsy();
+  });
+
+  it("rejects an event-only internal run before caching an orphan", async () => {
+    const { handlers, orphans } = await setup("cleared");
+    const event = {
+      runId: "skill-workshop-review:x",
+      toolCallId: "orphan",
+      toolName: "read",
+      params: {},
+    };
+    await handlers.onBeforeToolCall(event, {
+      sessionKey: parentSessionKey,
+      toolName: "read",
+    });
+    expect(orphans.get("orphan")).toBeUndefined();
+  });
+
   it("does not reconcile a review orphan into a parent tool with the same provider call ID", async () => {
     const { handlers, parent, review, fetchMock, deliverReview } =
       await setup("active");

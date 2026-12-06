@@ -62,6 +62,8 @@ export type SessionEntry = {
   supersededRunIds?: Set<string>;
   steeredRunIds?: Set<string>;
   statusMessageId?: string;
+  /** Bound replacements after Discord reports that a status card is missing. */
+  statusCardRecovery?: "attempted" | "exhausted";
   statusCreateNonce?: string;
   lastRenderedContent?: string;
   contentDeliveryUncertain?: boolean;
@@ -117,6 +119,7 @@ export type HookDeps = {
   orphans: OrphanToolManager;
   getToken: GetTokenFn;
   config: PluginConfig;
+  isRunSettled?: (runId: string) => Promise<boolean>;
 };
 
 export type StatefulStatusRenderResult = {
@@ -133,6 +136,7 @@ export type MessageReceivedEvent = {
 };
 
 export type MessageContext = {
+  sessionId?: string;
   channelId: string;
   accountId?: string;
   conversationId?: string;
@@ -154,6 +158,7 @@ export type BeforeToolCallEvent = {
 };
 
 export type ToolContext = {
+  sessionId?: string;
   sessionKey?: string;
   runId?: string;
   toolName: string;
@@ -182,6 +187,7 @@ export type BeforeAgentReplyEvent = {
 };
 
 export type AgentContext = {
+  sessionId?: string;
   sessionKey?: string;
   runId?: string;
   channelId?: string;
@@ -191,6 +197,7 @@ export type AgentContext = {
 };
 
 export type AgentEndEvent = {
+  runId?: string;
   messages?: unknown[];
   success?: boolean;
   error?: string;
@@ -214,6 +221,7 @@ export type AfterCompactionEvent = {
 };
 
 export type AgentPipelineEvent = {
+  sessionId?: string;
   runId: string;
   stream: string;
   sessionKey?: string;

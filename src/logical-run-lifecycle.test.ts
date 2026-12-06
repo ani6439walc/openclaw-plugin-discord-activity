@@ -232,6 +232,132 @@ describe("logical run lifecycle", () => {
     ).toHaveLength(1);
   });
 
+  it("finishes normal terminal cleanup when the final edit finds a missing card", async () => {
+    const session = await start();
+    await session.pendingOp;
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({ code: 10008 }, { status: 404 }),
+    );
+    const terminal = {
+      ...lifecycle(),
+      data: {
+        phase: "error",
+        executionSettled: true,
+        error: "provider failed",
+      },
+    };
+    await handlers.onAgentLifecycleEvent(terminal);
+    expect(session.statusMessageId).toBeUndefined();
+    expect(session.finalized).toBe(true);
+    const cleanup = session.clearTimer;
+    await handlers.onAgentLifecycleEvent(terminal);
+    expect(session.clearTimer).toBe(cleanup);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(store.sessions.has(contextKey)).toBe(false);
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual([
+      "POST",
+      "PATCH",
+    ]);
+  });
+
+  it("does not recreate or delete a retired card when its pending PATCH returns 404", async () => {
+    const old = await start();
+    await old.pendingOp;
+    const response = Promise.withResolvers<Response>();
+    fetchMock.mockImplementationOnce(() => response.promise);
+    await handlers.onBeforeToolCall(
+      { toolCallId: "second", toolName: "read", params: {} },
+      { ...ctx, toolName: "read" },
+    );
+    await handlers.onMessageReceived(
+      { messageId: "next", metadata: { to: "channel:123" } },
+      { ...ctx, channelId: "discord", runId: "next" },
+    );
+    const replacement = store.sessions.get(contextKey)!;
+    response.resolve(Response.json({ code: 10008 }, { status: 404 }));
+    await old.pendingOp;
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual([
+      "POST",
+      "PATCH",
+    ]);
+    expect(old.statusMessageId).toBeUndefined();
+    expect(store.sessions.get(contextKey)).toBe(replacement);
+    expect(replacement.runId).toBe("next");
+    expect(replacement.statusMessageId).toBeUndefined();
+  });
+
+  it("preserves an inbound steer awaiting admission when a third run requests the card", async () => {
+    const session = await start();
+    await handlers.onMessageReceived(
+      {
+        messageId: "steer",
+        content: "also check this",
+        metadata: { to: "channel:123" },
+      },
+      { ...ctx, channelId: "discord", runId: "steer" },
+    );
+    const isRunSettled = vi.fn(async () => true);
+    const reply = createHookHandlers({
+      store,
+      orphans: createOrphanManager(),
+      getToken: () => "test-token",
+      config: resolveConfig({}),
+      isRunSettled,
+    });
+    await reply.onBeforeAgentReply(
+      { cleanedBody: "other" },
+      { ...ctx, runId: "other" },
+    );
+    expect(isRunSettled).not.toHaveBeenCalled();
+    await reply.onBeforeAgentReply(
+      { cleanedBody: "also check this" },
+      { ...ctx, runId: "steer" },
+    );
+    expect(store.sessions.get(contextKey)).toBe(session);
+    expect(session.runId).toBe("steer");
+  });
+
+  it("reclaims an existing generation that had bound a detached review run", async () => {
+    const old = await start();
+    old.runId = "skill-workshop-review:old";
+    await handlers.onBeforeAgentReply(
+      { cleanedBody: "user" },
+      { ...ctx, runId: "next" },
+    );
+    const successor = store.sessions.get(contextKey)!;
+    expect(successor.generation).toBe(2);
+    expect(successor.runId).toBe("next");
+    expect(successor.supersededRunIds).toContain("skill-workshop-review:old");
+  });
+
+  it("discards a delayed liveness check after another inbound message replaces the generation", async () => {
+    const old = await start();
+    const probe = Promise.withResolvers<boolean>();
+    const isRunSettled = vi.fn(() => probe.promise);
+    const reply = createHookHandlers({
+      store,
+      orphans: createOrphanManager(),
+      getToken: () => "test-token",
+      config: resolveConfig({}),
+      isRunSettled,
+    });
+    const checking = reply.onBeforeAgentReply(
+      { cleanedBody: "queued" },
+      { ...ctx, runId: "queued" },
+    );
+    await Promise.resolve();
+    expect(isRunSettled).toHaveBeenCalledWith(ctx.runId);
+    await handlers.onMessageReceived(
+      { messageId: "new", metadata: { to: "channel:123" } },
+      { ...ctx, channelId: "discord", runId: "winner" },
+    );
+    probe.resolve(true);
+    await checking;
+    const successor = store.sessions.get(contextKey)!;
+    expect(successor.generation).toBe(old.generation + 1);
+    expect(successor.runId).toBe("winner");
+  });
+
   it("preserves a newly admitted run when an unbound idle DELETE is already in flight", async () => {
     const unbound = { sessionKey, channelId: "discord" };
     await handlers.onMessageReceived(

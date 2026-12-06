@@ -21,7 +21,8 @@ import { clearMaxDisplayTimer, clearSessionTimer } from "./helpers.js";
 import {
   getDiscordContextKey,
   isDiscordContext,
-  isInternalSessionKey,
+  isInternalActivityContext,
+  isInternalActivityRun,
   resolveInboundChannelId,
   extractIdFromMetadata,
   extractSenderId,
@@ -402,11 +403,12 @@ export function createHookHandlers(deps: HookDeps) {
   }
 
   function shouldSkipSession(
-    ctx: { sessionKey?: string },
+    ctx: { sessionKey?: string; runId?: string; sessionId?: string },
     hookName: string,
+    eventRunId?: string,
   ): boolean {
     // Isolate background reviews and legacy internal sessions from user activity.
-    if (isInternalSessionKey(ctx.sessionKey)) {
+    if (isInternalActivityContext(ctx) || isInternalActivityRun(eventRunId)) {
       logger.trace(`${hookName}: skip internal session.`, {
         sessionKey: ctx.sessionKey,
       });
@@ -529,7 +531,10 @@ export function createHookHandlers(deps: HookDeps) {
 
     const activeSession = store.sessions.get(contextKey);
     if (activeSession) {
-      if (ctx.sessionKey && activeSession.ownerSessionKey !== ctx.sessionKey) {
+      if (
+        (ctx.sessionKey && activeSession.ownerSessionKey !== ctx.sessionKey) ||
+        isInternalActivityRun(activeSession.runId)
+      ) {
         const nextOwnerSessionKey = ctx.sessionKey;
         await replaceActivityGeneration(
           activeSession,
@@ -635,7 +640,7 @@ export function createHookHandlers(deps: HookDeps) {
     event: BeforeToolCallEvent,
     ctx: ToolContext,
   ) {
-    if (shouldSkipSession(ctx, "before_tool_call")) return;
+    if (shouldSkipSession(ctx, "before_tool_call", event.runId)) return;
     const observedAtMs = Date.now();
     logHookEvent("before_tool_call", event, ctx);
     orphans.pruneStale();
@@ -725,7 +730,7 @@ export function createHookHandlers(deps: HookDeps) {
   }
 
   async function onAfterToolCall(event: AfterToolCallEvent, ctx: ToolContext) {
-    if (shouldSkipSession(ctx, "after_tool_call")) return;
+    if (shouldSkipSession(ctx, "after_tool_call", event.runId)) return;
     const observedAtMs = Date.now();
     logHookEvent("after_tool_call", event, ctx);
     orphans.pruneStale();
@@ -942,7 +947,12 @@ export function createHookHandlers(deps: HookDeps) {
 
     try {
       const session = await store.resolveSession(contextKey, ctx.sessionKey);
-      if (!session || session.supersededRunIds?.has(ctx.runId)) {
+      if (
+        !session ||
+        !store.isCurrentSession(session) ||
+        session.ownerSessionKey !== ctx.sessionKey ||
+        session.supersededRunIds?.has(ctx.runId)
+      ) {
         return { handled: false };
       }
       if (session.runId === ctx.runId) return { handled: false };
@@ -952,7 +962,7 @@ export function createHookHandlers(deps: HookDeps) {
         session.activeRunIds.add(ctx.runId);
         return { handled: false };
       }
-      if (!session.finalized) {
+      if (!session.finalized && !isInternalActivityRun(session.runId)) {
         if (session.activeRunIds?.has(ctx.runId)) {
           logger.info(
             "before_agent_reply: adopting active steer/continuation run",
@@ -965,6 +975,10 @@ export function createHookHandlers(deps: HookDeps) {
             },
           );
           session.runId = ctx.runId;
+          // A new admitted turn can show activity even if the preceding turn
+          // exhausted its card replacement. Keep its shared steer history.
+          if (session.statusCardRecovery === "exhausted")
+            session.statusCardRecovery = undefined;
 
           const steerText = event.cleanedBody?.trim();
           if (steerText) {
@@ -995,7 +1009,28 @@ export function createHookHandlers(deps: HookDeps) {
           }
           return { handled: false };
         }
-        return { handled: false };
+        // A missing Discord card says nothing about execution liveness. A
+        // legacy internal owner is invalid; otherwise require a terminal
+        // snapshot for the exact previous run before fencing its late hooks.
+        const previousRun = session.runId;
+        const inbound = store.contexts.get(contextKey);
+        if (
+          !previousRun ||
+          (inbound?.runId &&
+            inbound.runId !== previousRun &&
+            session.activeRunIds?.has(inbound.runId))
+        )
+          return { handled: false };
+        const epoch = session.compactionEpoch;
+        const settled = await deps.isRunSettled?.(previousRun);
+        if (
+          !settled ||
+          !store.isCurrentSession(session) ||
+          session.runId !== previousRun ||
+          session.compactionEpoch !== epoch ||
+          store.contexts.get(contextKey) !== inbound
+        )
+          return { handled: false };
       }
 
       logger.info("before_agent_reply: triggering run replacement", {
@@ -1027,7 +1062,7 @@ export function createHookHandlers(deps: HookDeps) {
   }
 
   async function onAgentEnd(event: AgentEndEvent, ctx: AgentContext) {
-    if (shouldSkipSession(ctx, "agent_end")) return;
+    if (shouldSkipSession(ctx, "agent_end", event.runId)) return;
     const contextKey = getDiscordContextKey(ctx.sessionKey);
     const session = contextKey ? store.sessions.get(contextKey) : undefined;
     if (
@@ -1079,7 +1114,12 @@ export function createHookHandlers(deps: HookDeps) {
         error:
           typeof event.data.error === "string" ? event.data.error : undefined,
       };
-      if (session.finalized && session.pendingOp) return;
+      if (
+        session.finalized &&
+        (session.pendingOp ||
+          (!session.statusMessageId && session.statusCardRecovery))
+      )
+        return;
       const failureVisibleChange = renderedFailureChanged(session, failure);
       if (
         session.finalized &&
@@ -1194,7 +1234,13 @@ export function createHookHandlers(deps: HookDeps) {
 
   async function onHindsightMemoryPipelineEvent(event: AgentPipelineEvent) {
     const parsed = parseHindsightMemoryEvent(event);
-    if (!parsed || shouldSkipSession(parsed, "hindsight_memory_pipeline"))
+    if (
+      !parsed ||
+      shouldSkipSession(
+        { ...event, sessionKey: parsed.sessionKey },
+        "hindsight_memory_pipeline",
+      )
+    )
       return;
     const { sessionKey, entry } = parsed;
     const contextKey = getDiscordContextKey(sessionKey);
@@ -1278,7 +1324,7 @@ export function createHookHandlers(deps: HookDeps) {
     const sessionKey = getSkillHarnessPipelineSessionKey(event);
     if (
       !sessionKey ||
-      shouldSkipSession({ sessionKey }, "skill_harness_pipeline")
+      shouldSkipSession({ ...event, sessionKey }, "skill_harness_pipeline")
     )
       return;
 

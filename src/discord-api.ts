@@ -379,7 +379,22 @@ export async function editMessageWithResult(
       "editMessage",
     );
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as any;
+      const data: unknown = await res.json().catch(() => undefined);
+      // Some proxies omit the Discord body. An explicit Unknown Channel (10003)
+      // is a routing failure and cannot be repaired by posting another card.
+      if (
+        res.status === 404 &&
+        (!data ||
+          typeof data !== "object" ||
+          !("code" in data) ||
+          data.code === 10008)
+      ) {
+        return {
+          outcome: "rejected",
+          status: res.status,
+          reason: "unknown-message",
+        };
+      }
       logger.warn("editMessage failed.", {
         status: res.status,
         error: data,
