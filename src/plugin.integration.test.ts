@@ -1435,6 +1435,60 @@ describe("plugin", () => {
       expect(session.clearTimer).toBeUndefined();
       expect(session.maxDisplayTimer).toBeUndefined();
 
+      // Serial hot-reload order (stop -> dispose -> register, with count hitting 0 in between)
+      // preserves both shared timers across the replacement handoff.
+      let serialStop:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
+      let serialDispose: (() => void | Promise<void>) | undefined;
+      const serialApi1 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") serialStop = fn as typeof serialStop;
+        }),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            serialDispose = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+      const serialApi2 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn(),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeSecond = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+
+      plugin.register(serialApi1);
+      session.clearTimer = setTimeout(() => {}, 60_000);
+      session.maxDisplayTimer = setTimeout(() => {}, 60_000);
+      await serialStop!({ reason: "plugin replacement" });
+      await serialDispose!();
+      expect(session.clearTimer).toBeDefined();
+      expect(session.maxDisplayTimer).toBeDefined();
+
+      plugin.register(serialApi2);
+      expect(session.clearTimer).toBeDefined();
+      expect(session.maxDisplayTimer).toBeDefined();
+      // Terminal disposal (without plugin replacement) clears both shared timers.
+      await disposeSecond!();
+      expect(session.clearTimer).toBeUndefined();
+      expect(session.maxDisplayTimer).toBeUndefined();
+
       // A late POST resolving after the last instance disposes must not re-arm maxDisplayTimer.
       let resolvePost!: (res: Response) => void;
       vi.stubGlobal(

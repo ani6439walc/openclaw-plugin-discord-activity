@@ -750,4 +750,31 @@ describe("deleteMessageWithResult", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it("honors Retry-After header on 429 without retrying early when the 429 body stalls", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ "retry-after": "60" }),
+        text: () => new Promise<string>(() => {}),
+      } as unknown as Response)
+      .mockResolvedValueOnce(jsonResponse({ id: "status_after_rl" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sendPromise = sendMessageWithResult("channel_1", "hello", "token");
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(sendPromise).resolves.toEqual(
+      expect.objectContaining({
+        outcome: "applied",
+        messageId: "status_after_rl",
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

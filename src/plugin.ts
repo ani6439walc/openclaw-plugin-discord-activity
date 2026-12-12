@@ -272,61 +272,57 @@ export default definePluginEntry({
       eligibleTriggers: ["user"],
     });
     api.on("agent_end", handlers.onAgentEnd);
-    const unsubscribes: unknown[] = [
-      api.agent.events.registerAgentEventSubscription({
-        id: "discord-activity:lifecycle",
-        streams: ["lifecycle"],
-        handle: handlers.onAgentLifecycleEvent,
-      }),
-      api.agent.events.registerAgentEventSubscription({
-        id: "discord-activity:skill-harness-pipeline",
-        streams: [SKILL_HARNESS_EVENT_STREAM],
-        handle: handlers.onSkillHarnessPipelineEvent,
-      }),
-      api.agent.events.registerAgentEventSubscription({
-        id: "discord-activity:hindsight-memory-pipeline",
-        streams: [HINDSIGHT_MEMORY_EVENT_STREAM],
-        handle: handlers.onHindsightMemoryPipelineEvent,
-      }),
-    ];
+    api.agent.events.registerAgentEventSubscription({
+      id: "discord-activity:lifecycle",
+      streams: ["lifecycle"],
+      handle: handlers.onAgentLifecycleEvent,
+    });
+    api.agent.events.registerAgentEventSubscription({
+      id: "discord-activity:skill-harness-pipeline",
+      streams: [SKILL_HARNESS_EVENT_STREAM],
+      handle: handlers.onSkillHarnessPipelineEvent,
+    });
+    api.agent.events.registerAgentEventSubscription({
+      id: "discord-activity:hindsight-memory-pipeline",
+      streams: [HINDSIGHT_MEMORY_EVENT_STREAM],
+      handle: handlers.onHindsightMemoryPipelineEvent,
+    });
     api.on("before_compaction", handlers.onBeforeCompaction);
     api.on("after_compaction", handlers.onAfterCompaction);
 
     const releaseRuntime = registerActivityRuntimeInstance();
-    const dispose = (forceClearTimers = false): Promise<void> => {
+    let replacing = false;
+    const dispose = (
+      forceClearTimers = false,
+      preserveTimers = false,
+    ): Promise<void> => {
       if (!disposed) {
         disposed = true;
         lifecycle?.signal?.removeEventListener("abort", onLifecycleAbort);
-        for (const unsubscribe of unsubscribes) {
-          if (typeof unsubscribe === "function") {
-            try {
-              (unsubscribe as () => void)();
-            } catch (error) {
-              logger.warn("Failed to unsubscribe agent event listener.", {
-                error: String(error),
-              });
-            }
-          }
-        }
       }
-      releaseRuntime(forceClearTimers);
+      releaseRuntime(forceClearTimers, preserveTimers);
       return reactionHandler.stop();
     };
     const onLifecycleAbort = () => {
-      void dispose(false);
+      void dispose(false, replacing);
     };
     if (lifecycle?.signal) {
       if (lifecycle.signal.aborted) {
-        void dispose(false);
+        void dispose(false, replacing);
       } else {
         lifecycle.signal.addEventListener("abort", onLifecycleAbort, {
           once: true,
         });
       }
     }
-    lifecycle?.onDispose?.(() => dispose(false));
-    api.on("gateway_stop", (event?: { reason?: string }) =>
-      dispose(event?.reason !== "plugin replacement"),
-    );
+    lifecycle?.onDispose?.(() => dispose(false, replacing));
+    api.on("gateway_stop", (event?: { reason?: string }) => {
+      if (event?.reason === "plugin replacement") {
+        replacing = true;
+        return dispose(false, true);
+      }
+      replacing = false;
+      return dispose(true, false);
+    });
   },
 });

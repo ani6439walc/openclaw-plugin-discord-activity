@@ -157,16 +157,14 @@ async function discordApiRequest(
       let bodyText: string | undefined;
       try {
         res = await fetch(url, { ...init, signal: attemptSignal });
-        const needs429Body =
+        const hasValidRetryAfterHeader =
           res.status === 429 &&
-          !(
-            Number.isFinite(Number(res.headers.get("retry-after"))) &&
-            Number(res.headers.get("retry-after")) > 0
-          );
+          Number.isFinite(Number(res.headers.get("retry-after"))) &&
+          Number(res.headers.get("retry-after")) > 0;
         const shouldReadBody =
-          needs429Body ||
-          readBody === "always" ||
-          (readBody === "on-error" && !res.ok);
+          res.status === 429
+            ? !hasValidRetryAfterHeader
+            : readBody === "always" || (readBody === "on-error" && !res.ok);
         if (shouldReadBody) {
           try {
             bodyText = await raceAttemptAbort(res.text(), attemptSignal);

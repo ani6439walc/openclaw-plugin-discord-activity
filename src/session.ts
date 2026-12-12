@@ -59,12 +59,13 @@ function clearAllDefaultSessionTimers(): void {
 
 export function registerActivityRuntimeInstance(): (
   forceClearTimers?: boolean,
+  preserveTimers?: boolean,
 ) => void {
   activityRuntimeState.hasRegistered = true;
   activityRuntimeState.activeRegistrations =
     (activityRuntimeState.activeRegistrations ?? 0) + 1;
   let released = false;
-  return (forceClearTimers = false) => {
+  return (forceClearTimers = false, preserveTimers = false) => {
     if (!released) {
       released = true;
       activityRuntimeState.activeRegistrations = Math.max(
@@ -72,7 +73,10 @@ export function registerActivityRuntimeInstance(): (
         (activityRuntimeState.activeRegistrations ?? 1) - 1,
       );
     }
-    if (forceClearTimers || activityRuntimeState.activeRegistrations === 0) {
+    if (
+      forceClearTimers ||
+      (!preserveTimers && activityRuntimeState.activeRegistrations === 0)
+    ) {
       clearAllDefaultSessionTimers();
     }
   };
