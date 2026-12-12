@@ -61,15 +61,15 @@ describe("status block display state", () => {
     });
     const history = [
       makeEntry({
-        toolCallId: "hindsight-memory:result",
-        toolName: "hindsight-memory:result",
-        params: { text: "memory" },
+        toolCallId: "hindsight-memory:recall:1",
+        toolName: "hindsight-memory",
+        params: { result: "memory" },
         status: "completed",
       }),
       makeEntry({
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "hint" },
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "hint" },
         status: "completed",
       }),
     ];
@@ -658,15 +658,9 @@ describe("display-value formatting", () => {
     expect(result).not.toContain("\u001b[31mred");
   });
 
-  it("sanitizes top-level and nested tool names before rendering", () => {
+  it("sanitizes top-level tool names before rendering", () => {
     const result = renderStatusContent(
       [
-        makeEntry({
-          toolCallId: "hindsight-memory:unsafe",
-          toolName: "hindsight-memory:read\n\u001b[31mred```",
-          params: {},
-          status: "completed",
-        }),
         makeEntry({
           toolCallId: "unsafe",
           toolName: "bash\n\u001b[31mred\u001b[0m```",
@@ -678,7 +672,6 @@ describe("display-value formatting", () => {
     );
     const plain = stripAnsi(result);
 
-    expect(plain).toContain("read redˋˋˋ ✔");
     expect(plain).toContain("bash redˋˋˋ ▾ ✔");
     expect(result.match(/```/g)).toHaveLength(2);
     expect(result).not.toContain("\u001b[31mred");
@@ -744,8 +737,8 @@ describe("compact scalar rows", () => {
       renderStatusContent(
         [
           makeEntry({
-            toolCallId: "skill-harness:phase",
-            toolName: "skill-harness:phase",
+            toolCallId: "skill-harness",
+            toolName: "skill-harness",
             params,
             status: "completed",
           }),
@@ -753,7 +746,7 @@ describe("compact scalar rows", () => {
         true,
       ),
     );
-    expect(group).toContain(`      ⊹ ${first}: 1\n      ⊹ ${second}: 2\n`);
+    expect(group).toContain(`    ⊹ ${first}: 1\n    ⊹ ${second}: 2\n`);
   });
   it("moves eligible scalars first and packs at most three per row", () => {
     const result = stripAnsi(
@@ -820,20 +813,18 @@ describe("compact scalar rows", () => {
     );
   });
 
-  it("packs topic-triage metadata fields based on width", () => {
+  it("packs memory_search corpus with numeric metadata", () => {
     const result = stripAnsi(
       renderStatusContent(
         [
           makeEntry({
-            toolCallId: "skill-harness:run-1:topic-triage",
-            toolName: "skill-harness:topic-triage",
+            toolCallId: "memory-search-1",
+            toolName: "memory_search",
             params: {
-              changed: false,
-              reason: "same-topic",
-              domain: "health",
-              complexity: "low",
-              keywords: ["weight", "clinic"],
-              topic: "Update corrected weight tracking",
+              minScore: 0.2,
+              maxResults: 5,
+              query: "weight clinic",
+              corpus: "memory",
             },
             status: "completed",
           }),
@@ -842,65 +833,9 @@ describe("compact scalar rows", () => {
       ),
     );
 
-    expect(result).toContain(
-      "      ⊹ changed: false · complexity: low · domain: health\n" +
-        '      ⊹ keywords: ["weight","clinic"] · reason: same-topic\n' +
-        "      ⊹ topic: Update corrected weight tracking",
-    );
+    expect(result).toContain("corpus memory · maxResults 5 · minScore 0.2");
+    expect(result).toContain("query weight clinic");
   });
-
-  it("packs intent-classify metadata fields based on width", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          makeEntry({
-            toolCallId: "skill-harness:run-1:intent-classify",
-            toolName: "skill-harness:intent-classify",
-            params: {
-              intent: "update",
-              complexity: "low",
-              reason: "explicit correction",
-            },
-            status: "completed",
-          }),
-        ],
-        true,
-      ),
-    );
-
-    expect(result).toContain(
-      "      ⊹ complexity: low · intent: update · reason: explicit correction",
-    );
-  });
-
-  it.each(["memory_search", "hindsight-memory:memory_search"])(
-    "packs %s corpus with numeric metadata",
-    (toolName) => {
-      const result = stripAnsi(
-        renderStatusContent(
-          [
-            makeEntry({
-              toolCallId: "hindsight-memory:search",
-              toolName,
-              params: {
-                minScore: 0.2,
-                maxResults: 5,
-                query: "weight clinic",
-                corpus: "memory",
-              },
-              status: "completed",
-            }),
-          ],
-          true,
-        ),
-      );
-
-      const separator = toolName.startsWith("hindsight-memory:") ? ": " : " ";
-      const firstRow = `corpus${separator}memory · maxResults${separator}5 · minScore${separator}0.2`;
-      expect(result).toContain(firstRow);
-      expect(result).toContain(`query${separator}weight clinic`);
-    },
-  );
 
   it("compacts keys based on width regardless of tool allowlist", () => {
     const result = stripAnsi(
@@ -1019,65 +954,6 @@ describe("multiline values", () => {
 });
 
 describe("ANSI internal group contract", () => {
-  it("flattens legacy recovered groups to distinct errors and the final result", () => {
-    const result = renderStatusContent(
-      [
-        makeEntry({
-          toolCallId: "hindsight-memory",
-          toolName: "hindsight-memory",
-          params: {},
-          status: "error",
-          error: "parent timeout",
-        }),
-        makeEntry({
-          toolCallId: "hindsight-memory:search",
-          toolName: "hindsight-memory:memory_search",
-          params: { query: "hello", limit: 5 },
-          status: "completed",
-          durationMs: 100,
-        }),
-        makeEntry({
-          toolCallId: "hindsight-memory:write",
-          toolName: "hindsight-memory:memory_write",
-          params: {},
-          status: "error",
-          error: "permission denied",
-        }),
-        makeEntry({
-          toolCallId: "hindsight-memory:result",
-          toolName: "hindsight-memory:result",
-          params: { text: "first line\nsecond line" },
-          status: "completed",
-        }),
-      ],
-      true,
-    );
-
-    expect(stripAnsi(result)).toContain(
-      [
-        "🧠 hindsight-memory ▾ ♻︎",
-        "    ⊹ parent timeout ✘",
-        "    ⊹ permission denied ✘",
-        "    ⊹ first line",
-        "      second line",
-      ].join("\n"),
-    );
-    expect(stripAnsi(result)).not.toMatch(/[├╰│]/);
-    expect(result).toContain(
-      `${BOLD_BLUE}🧠 hindsight-memory${RESET} ${LIGHT_GRAY}▾${RESET} ${CYAN}♻︎${RESET}`,
-    );
-    expect(result).toContain(
-      `\n    ${RED}⊹ permission denied${RESET}${RED} ✘${RESET}`,
-    );
-    expect(result).toContain(
-      `\n    ${RED}⊹ parent timeout${RESET}${RED} ✘${RESET}`,
-    );
-    expect(result).toContain("\n    ⊹ first line\n      second line\n");
-    expect(result).not.toContain("memory_search");
-    expect(result).not.toContain("memory_write");
-    expect(result).not.toContain("query:");
-  });
-
   it("renders a main-agent failure with its concrete error", () => {
     const result = renderStatusContent(
       [
@@ -1163,52 +1039,16 @@ describe("group wall-clock duration", () => {
     },
   );
 
-  it("uses the child wall-clock envelope instead of summing durations", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          makeEntry({
-            toolCallId: "phase-1",
-            toolName: "skill-harness:phase-1",
-            params: {},
-            status: "completed",
-            startedAtMs: 1_000,
-            durationMs: 1_000,
-          }),
-          makeEntry({
-            toolCallId: "phase-2",
-            toolName: "skill-harness:phase-2",
-            params: {},
-            status: "completed",
-            startedAtMs: 1_500,
-            durationMs: 2_500,
-          }),
-        ],
-        true,
-      ),
-    );
-
-    expect(result.split("\n")[1]).toBe("💡 skill-harness ▾ ✔ [3s]");
-  });
-
-  it("keeps the group pending while only a child phase has completed", () => {
+  it("keeps the group pending without duration while running", () => {
     const result = stripAnsi(
       renderStatusContent(
         [
           makeEntry({
             toolCallId: "skill-harness",
             toolName: "skill-harness",
-            params: {},
+            params: { status: "routing skills" },
             status: "pending",
             startedAtMs: 900,
-          }),
-          makeEntry({
-            toolCallId: "phase-1",
-            toolName: "skill-harness:phase-1",
-            params: {},
-            status: "completed",
-            startedAtMs: 1_000,
-            durationMs: 1_500,
           }),
         ],
         false,
@@ -1229,13 +1069,6 @@ describe("group wall-clock duration", () => {
             status: "completed",
             durationMs: 2_000,
           }),
-          makeEntry({
-            toolCallId: "phase-2",
-            toolName: "skill-harness:phase-2",
-            params: {},
-            status: "pending",
-            startedAtMs: 2_000,
-          }),
         ],
         true,
       ),
@@ -1244,28 +1077,15 @@ describe("group wall-clock duration", () => {
     expect(result.split("\n")[1]).toBe("💡 skill-harness ▾ ✔ [2s]");
   });
 
-  it("flattens legacy recovered skill-harness errors and preserves the final selection", () => {
+  it("renders recovered flat skill-harness errors alongside the final selection", () => {
     const entries: ToolEntry[] = [
       makeEntry({
         toolCallId: "skill-harness",
         toolName: "skill-harness",
         params: { result: "1 skill selected: ani-persona (.80)" },
+        activityErrors: ["QMD keyword index unavailable"],
         status: "completed",
         durationMs: 1_200,
-      }),
-      makeEntry({
-        toolCallId: "qmd-keyword",
-        toolName: "skill-harness:qmd-keyword",
-        params: { error: "QMD keyword index unavailable" },
-        status: "error",
-        error: "QMD keyword index unavailable",
-      }),
-      makeEntry({
-        toolCallId: "qmd-hybrid",
-        toolName: "skill-harness:qmd-hybrid",
-        params: { intent: "git-commit", confidence: 0.92 },
-        status: "completed",
-        durationMs: 800,
       }),
     ];
     const raw = renderStatusContent(entries, true);
@@ -1282,25 +1102,6 @@ describe("group wall-clock duration", () => {
     expect(raw).toContain(
       `${RED}⊹ QMD keyword index unavailable${RESET}${RED} ✘${RESET}`,
     );
-  });
-
-  it("omits the parent duration when child timing is incomplete", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          makeEntry({
-            toolCallId: "phase-1",
-            toolName: "skill-harness:phase-1",
-            params: {},
-            status: "completed",
-            durationMs: 1_000,
-          }),
-        ],
-        true,
-      ),
-    );
-
-    expect(result.split("\n")[1]).toBe("💡 skill-harness ▾ ✔");
   });
 });
 
@@ -1422,55 +1223,24 @@ describe("renderStatusContent", () => {
   it("renders hindsight-memory group with completed suffix", () => {
     const entries: ToolEntry[] = [
       {
-        toolCallId: "recall-1",
-        toolName: "hindsight-memory:memory_search",
-        params: { query: "test" },
-        status: "completed",
-      },
-      {
-        toolCallId: "recall-2",
-        toolName: "hindsight-memory:memory_read",
-        params: { id: "123" },
+        toolCallId: "hindsight-memory:recall:1",
+        toolName: "hindsight-memory",
+        params: { result: "3 memories recalled" },
         status: "completed",
       },
     ];
     const result = renderStatusContent(entries, true);
     expect(stripAnsi(result)).toContain("🧠 hindsight-memory ▾ ✔");
-    expect(result).toContain("memory_search");
-    expect(result).toContain("memory_read");
-  });
-
-  it("renders hindsight-memory result as the last nested item", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "recall-1",
-        toolName: "hindsight-memory:memory_search",
-        params: { query: "test" },
-        status: "completed",
-      },
-      {
-        toolCallId: "hindsight-memory:result",
-        toolName: "hindsight-memory:result",
-        params: { text: "每日早報重跑已觸發" },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("memory_search");
-    expect(result).toContain("    ⊹ 每日早報重跑已觸發");
-    expect(result.indexOf("memory_search")).toBeLessThan(
-      result.indexOf("⊹ 每日早報重跑已觸發"),
-    );
+    expect(stripAnsi(result)).toContain("    ⊹ 3 memories recalled");
   });
 
   it("applies the shared field limit to a hindsight-memory result", () => {
     const text = `result-${"x".repeat(240)}-end`;
     const entries: ToolEntry[] = [
       {
-        toolCallId: "hindsight-memory:result",
-        toolName: "hindsight-memory:result",
-        params: { text },
+        toolCallId: "hindsight-memory:recall:1",
+        toolName: "hindsight-memory",
+        params: { result: text },
         status: "completed",
       },
     ];
@@ -1482,124 +1252,18 @@ describe("renderStatusContent", () => {
     );
   });
 
-  it("renders subagent result entries after other nested tools regardless of history order", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "hindsight-memory:result",
-        toolName: "hindsight-memory:result",
-        params: { text: "NONE" },
-        status: "completed",
-      },
-      {
-        toolCallId: "hindsight-memory:mem1",
-        toolName: "hindsight-memory:memory_search",
-        params: { query: "7-11 賣貨便 出貨" },
-        status: "completed",
-      },
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: JSON.stringify({ intent: "answer-question" }) },
-        status: "completed",
-      },
-      {
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:topic-triage",
-        params: { domain: "tools" },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-
-    expect(result).toContain("⊹ NONE");
-    expect(result.indexOf("memory_search")).toBeLessThan(
-      result.indexOf("⊹ NONE"),
-    );
-    expect(result.indexOf("topic-triage")).toBeLessThan(
-      result.indexOf("intent: answer-question"),
-    );
-  });
-
-  it("shows up to three entries per subagent group before the main agent starts", () => {
-    const hindsightMemoryEntries: ToolEntry[] = Array.from(
-      { length: 7 },
-      (_, index) => ({
-        toolCallId: `hindsight-memory:mem_${index}`,
-        toolName: `hindsight-memory:memory_search_${index}`,
-        params: { query: `memory ${index}` },
-        status: "completed",
-      }),
-    );
-    const skillHarnessEntries: ToolEntry[] = Array.from(
-      { length: 7 },
-      (_, index) => ({
-        toolCallId: `skill-harness:phase_${index}`,
-        toolName: `skill-harness:phase_${index}`,
-        params: { result: `hint ${index}` },
-        status: "completed",
-      }),
-    );
-
-    const result = renderStatusContent(
-      [...hindsightMemoryEntries, ...skillHarnessEntries],
-      true,
-    );
-
-    expect(result).not.toContain("memory_search_3");
-    expect(result).toContain("memory_search_4");
-    expect(result).not.toContain("phase_3");
-    expect(result).toContain("phase_4");
-  });
-
-  it("keeps each subagent child limit independent from outer status slots", () => {
-    const subagentEntries: ToolEntry[] = [
-      ...Array.from({ length: 5 }, (_, index) => ({
-        toolCallId: `hindsight-memory:mem_${index}`,
-        toolName: `hindsight-memory:memory_search_${index}`,
-        params: {},
-        status: "completed" as const,
-      })),
-      {
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:topic-triage",
-        params: {},
-        status: "completed",
-      } as const,
-    ];
-    const normalEntries = Array.from({ length: 4 }, (_, index) =>
-      makeEntry({
-        toolCallId: `normal_${index}`,
-        toolName: `normal_tool_${index}`,
-        status: "completed",
-      }),
-    );
-
-    const result = renderStatusContent(
-      [...subagentEntries, ...normalEntries],
-      true,
-    );
-
-    expect(stripAnsi(result)).toContain("🧠 hindsight-memory ▾ ✔");
-    expect(stripAnsi(result)).toContain("💡 skill-harness ▾ ✔");
-    expect(result).not.toContain("memory_search_0");
-    expect(result).not.toContain("memory_search_1");
-    expect(result).toContain("memory_search_2");
-    expect(result).toContain("topic-triage");
-    expect(result).toContain("normal_tool_0");
-    expect(result).toContain("normal_tool_3");
-  });
-
   it("rolls out whole subagent groups as normal tools fill six outer slots", () => {
     const subagentEntries = [
       makeEntry({
-        toolCallId: "hindsight-memory:memory",
-        toolName: "hindsight-memory:memory_search",
+        toolCallId: "hindsight-memory:recall:1",
+        toolName: "hindsight-memory",
+        params: { result: "3 memories recalled" },
         status: "completed",
       }),
       makeEntry({
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:topic-triage",
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "1 skill selected: foo (.90)" },
         status: "completed",
       }),
     ];
@@ -1617,7 +1281,7 @@ describe("renderStatusContent", () => {
     );
     expect(withFiveNormalTools).not.toContain("🧠 hindsight-memory");
     expect(stripAnsi(withFiveNormalTools)).toContain("💡 skill-harness ▾ ✔");
-    expect(withFiveNormalTools).toContain("topic-triage");
+    expect(withFiveNormalTools).toContain("1 skill selected: foo (.90)");
     expect(withFiveNormalTools).toContain("normal_tool_4");
 
     const withSixNormalTools = renderStatusContent(
@@ -1628,33 +1292,6 @@ describe("renderStatusContent", () => {
     expect(withSixNormalTools).not.toContain("💡 skill-harness");
     expect(withSixNormalTools).toContain("normal_tool_0");
     expect(withSixNormalTools).toContain("normal_tool_5");
-  });
-
-  it("keeps subagent result entries at the end when limiting child entries", () => {
-    const entries: ToolEntry[] = [
-      ...Array.from({ length: 7 }, (_, index) => ({
-        toolCallId: `hindsight-memory:mem_${index}`,
-        toolName: `hindsight-memory:memory_search_${index}`,
-        params: { query: `memory ${index}` },
-        status: "completed" as const,
-      })),
-      {
-        toolCallId: "hindsight-memory:result",
-        toolName: "hindsight-memory:result",
-        params: { text: "final result" },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-
-    expect(result).not.toContain("memory_search_3");
-    expect(result).toContain("memory_search_4");
-    expect(result).toContain("memory_search_5");
-    expect(result).toContain("⊹ final result");
-    expect(result.indexOf("memory_search_6")).toBeLessThan(
-      result.indexOf("⊹ final result"),
-    );
   });
 
   it("renders hindsight-memory group with pending suffix", () => {
@@ -1670,6 +1307,34 @@ describe("renderStatusContent", () => {
     expect(stripAnsi(result)).toContain("🧠 hindsight-memory ▾ ←");
   });
 
+  it("never promotes retired prefixed subagent entries into ordinary tool blocks", () => {
+    const entries: ToolEntry[] = [
+      {
+        toolCallId: "legacy-result",
+        toolName: "skill-harness:result",
+        params: { text: "legacy" },
+        status: "completed",
+      },
+      makeEntry({
+        toolCallId: "progress",
+        toolName: "progress_card",
+        params: { markdown: "Main work" },
+        status: "completed",
+      }),
+      makeEntry({
+        toolCallId: "normal-1",
+        toolName: "read",
+        params: { path: "README.md" },
+        status: "completed",
+      }),
+    ];
+    const rendered = stripAnsi(renderStatusContent(entries, true));
+    expect(rendered).toContain("📋 progress");
+    expect(rendered).toContain("read");
+    expect(rendered).not.toContain("skill-harness:result");
+    expect(rendered).not.toContain("skill-harness");
+  });
+
   it("renders skill-harness group with pending suffix", () => {
     const entries: ToolEntry[] = [
       {
@@ -1681,76 +1346,6 @@ describe("renderStatusContent", () => {
     ];
     const result = renderStatusContent(entries, false);
     expect(stripAnsi(result)).toContain("💡 skill-harness ▾ ←");
-  });
-
-  it.each([
-    ["topic-triage", "topic checker returned no context"],
-    ["intent-classify", "classifier returned no result"],
-    ["hint-generate", "instruction writer produced no text"],
-  ])(
-    "renders only the %s failure text once when the group fails",
-    (phase, error) => {
-      const entries: ToolEntry[] = [
-        {
-          toolCallId: `skill-harness:run-1:${phase}`,
-          toolName: `skill-harness:${phase}`,
-          params: { error },
-          status: "error",
-          error,
-        },
-      ];
-
-      const rendered = renderStatusContent(entries, true);
-      const result = stripAnsi(rendered);
-
-      expect(rendered).toContain(`    ${RED}⊹ ${error}${RESET}`);
-      expect(result).toContain("💡 skill-harness ▾ ✘");
-      // A failed group is just its header and the error text; phases are hidden.
-      expect(result).toContain(`💡 skill-harness ▾ ✘\n    ⊹ ${error} ✘\n`);
-      expect(result).not.toContain(phase);
-      expect(result.split(error)).toHaveLength(2);
-    },
-  );
-
-  it("shows both error sources of one failed entry when they differ", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          {
-            toolCallId: "skill-harness:topic-triage",
-            toolName: "skill-harness:topic-triage",
-            params: { error: "checker returned nothing" },
-            status: "error",
-            error: "upstream timeout",
-          },
-        ],
-        true,
-      ),
-    );
-    expect(result).toContain(
-      "💡 skill-harness ▾ ✘\n" +
-        "    ⊹ checker returned nothing ✘\n" +
-        "    ⊹ upstream timeout ✘\n",
-    );
-  });
-
-  it("treats whitespace-only errors as no error text and keeps the details", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          {
-            toolCallId: "skill-harness:topic-triage",
-            toolName: "skill-harness:topic-triage",
-            params: { error: "   ", topic: "weight" },
-            status: "error",
-            error: "  ",
-          },
-        ],
-        true,
-      ),
-    );
-    expect(result).toContain("💡 skill-harness ▾ ✘\n    ⊹ topic-triage ✘");
-    expect(result).toContain("⊹ topic: weight");
   });
 
   function expectNoBlankOrLeakedDetail(raw: string) {
@@ -1765,29 +1360,6 @@ describe("renderStatusContent", () => {
     ["a NUL", "\u0000"],
     ["an OSC title escape", "\u001b]0;title\u0007"],
   ] as const;
-
-  it.each(invisibleErrors)(
-    "keeps a nested phase's details when its error is %s",
-    (_label, error) => {
-      const raw = renderStatusContent(
-        [
-          {
-            toolCallId: "skill-harness:phase",
-            toolName: "skill-harness:phase",
-            params: { topic: "keep" },
-            status: "error",
-            error,
-          },
-        ],
-        true,
-      );
-      const result = stripAnsi(raw);
-      expect(result).toContain(
-        "💡 skill-harness ▾ ✘\n    ⊹ phase ✘\n      ⊹ topic: keep",
-      );
-      expectNoBlankOrLeakedDetail(raw);
-    },
-  );
 
   it.each(invisibleErrors)(
     "keeps a parent-only group's status when its error is %s",
@@ -1817,14 +1389,14 @@ describe("renderStatusContent", () => {
         [
           {
             toolCallId: "skill-harness:a",
-            toolName: "skill-harness:a",
+            toolName: "skill-harness",
             params: {},
             status: "error",
             error: "timeout",
           },
           {
             toolCallId: "skill-harness:b",
-            toolName: "skill-harness:b",
+            toolName: "skill-harness",
             params: {},
             status: "error",
             error: "timeout ",
@@ -1835,250 +1407,6 @@ describe("renderStatusContent", () => {
     );
     expect(result.match(/timeout/g)).toHaveLength(1);
     expect(result).toContain("💡 skill-harness ▾ ✘\n    ⊹ timeout ✘\n");
-  });
-
-  it("keeps the details of a failed group that carries no error text", () => {
-    const result = stripAnsi(
-      renderStatusContent(
-        [
-          {
-            toolCallId: "skill-harness:topic-triage",
-            toolName: "skill-harness:topic-triage",
-            params: { topic: "weight" },
-            status: "error",
-          },
-        ],
-        true,
-      ),
-    );
-    expect(result).toContain(
-      "💡 skill-harness ▾ ✘\n    ⊹ topic-triage ✘\n      ⊹ topic: weight",
-    );
-  });
-
-  it("lists each error once, in order, when several skill-harness phases fail", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:run-1:topic-triage",
-        toolName: "skill-harness:topic-triage",
-        params: { error: "topic checker returned no context" },
-        status: "error",
-        error: "topic checker returned no context",
-      },
-      {
-        toolCallId: "skill-harness:run-1:intent-classify",
-        toolName: "skill-harness:intent-classify",
-        params: { error: "classifier returned no result" },
-        status: "error",
-        error: "classifier returned no result",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-
-    expect(result).toContain(
-      "💡 skill-harness ▾ ✘\n" +
-        "    ⊹ topic checker returned no context ✘\n" +
-        "    ⊹ classifier returned no result ✘\n",
-    );
-    expect(result).not.toContain("topic-triage");
-    expect(result).not.toContain("intent-classify");
-    expect(result.match(/topic checker returned no context/g)).toHaveLength(1);
-    expect(result.match(/classifier returned no result/g)).toHaveLength(1);
-  });
-
-  it("renders skill-harness plain text result with a result label", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "INTENT:RESEARCH | GOAL: docs" },
-        status: "completed",
-      },
-    ];
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("💡 skill-harness ▾ ✔");
-    expect(result).toContain("    ⊹ INTENT:RESEARCH | GOAL: docs");
-    expect(result).not.toContain("result:");
-  });
-
-  it("renders skill-harness JSON object strings containing colons", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: {
-          text: JSON.stringify({
-            intent: "skill-lifecycle",
-            reason: "User said: keep templates separate",
-          }),
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("intent: skill-lifecycle");
-    expect(result).toContain("reason: User said: keep templates separate");
-  });
-
-  it("renders skill-harness result as key-value when JSON object", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: {
-          text: JSON.stringify({ intent: "RESEARCH", confidence: 0.9 }),
-        },
-        status: "completed",
-      },
-    ];
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("💡 skill-harness ▾ ✔");
-    expect(result).toContain("intent: RESEARCH");
-    expect(result).toContain("confidence: 0.9");
-  });
-
-  it("renders multiple skill-harness JSON results without result wrappers", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:result:1",
-        toolName: "skill-harness:result",
-        params: {
-          text: JSON.stringify({
-            keywords: ["收巡", "codex"],
-            topic: "user requesting to check or review codex",
-            topicChanged: true,
-            topicChangeReason: "keyword_delta",
-            complexity: "low",
-          }),
-        },
-        status: "completed",
-      },
-      {
-        toolCallId: "skill-harness:result:2",
-        toolName: "skill-harness:result",
-        params: {
-          text: JSON.stringify({
-            intent: "code-review",
-            reason: "User is asking to check or review codex.",
-            confidence: 0.75,
-            complexity: "low",
-          }),
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("💡 skill-harness ▾ ✔");
-    expect(result).toContain('keywords: ["收巡","codex"]');
-    expect(result).toContain("topic: user requesting to check or review codex");
-    expect(result).toContain("intent: code-review");
-    expect(result).toContain("confidence: 0.75");
-    expect(result).not.toContain("result:");
-  });
-
-  it("renders string array skill-harness fields inline", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:topic-continuity-check",
-        params: {
-          domain: "follow-up",
-          keywords: ["再看", "一次"],
-          topic: "User is asking to view something again.",
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain('keywords: ["再看","一次"]');
-    expect(result).not.toContain("keywords: |");
-  });
-
-  it("indents multiline phase result under its mark without the result key", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:instruction-hint-generation",
-        params: {
-          result: "Intent: memory-recent\n\nSuggested workflow",
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain(
-      [
-        "    ⊹ instruction-hint-generation ✔",
-        "      ⊹ Intent: memory-recent",
-        "        ",
-        "        Suggested workflow",
-      ].join("\n"),
-    );
-  });
-
-  it("preserves skill-harness field order while rendering all multiline values", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:phase",
-        toolName: "skill-harness:topic-triage",
-        params: {
-          topic: "topic line 1\ntopic line 2",
-          confidence: 0.9,
-          result: "result line 1\nresult line 2",
-          reason: "reason line 1\nreason line 2",
-          basis: "basis line 1\nbasis line 2",
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    const orderedFields = [
-      "⊹ confidence: 0.9",
-      "⊹ basis: basis line 1\n        basis line 2",
-      "⊹ reason: reason line 1\n        reason line 2",
-      "⊹ topic: topic line 1\n        topic line 2",
-      "⊹ result line 1\n        result line 2",
-    ];
-    for (const field of orderedFields) expect(result).toContain(field);
-
-    for (let index = 1; index < orderedFields.length; index += 1) {
-      expect(result.indexOf(orderedFields[index - 1])).toBeLessThan(
-        result.indexOf(orderedFields[index]),
-      );
-    }
-  });
-
-  it("applies skill-harness multiline fields to flattened JSON results", () => {
-    const entries: ToolEntry[] = [
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: {
-          text: JSON.stringify({
-            topic: "topic line 1\ntopic line 2",
-            basis: "basis line 1\nbasis line 2",
-            reason: "reason line 1\nreason line 2",
-            result: "result line 1\nresult line 2",
-          }),
-        },
-        status: "completed",
-      },
-    ];
-
-    const result = stripAnsi(renderStatusContent(entries, true));
-    expect(result).toContain("    ⊹ basis: basis line 1\n      basis line 2");
-    expect(result).toContain(
-      "    ⊹ reason: reason line 1\n      reason line 2",
-    );
-    expect(result).toContain("    ⊹ result line 1\n      result line 2");
-    expect(result).toContain("    ⊹ topic: topic line 1\n      topic line 2");
-    expect(result).not.toContain("result:");
   });
 
   it("renders hindsight-memory group with error suffix", () => {
@@ -2133,9 +1461,9 @@ describe("renderStatusContent", () => {
     const entries: ToolEntry[] = [
       makeEntry({ toolName: "read", status: "pending" }),
       {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "INTENT:RESEARCH" },
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "1 skill selected: foo" },
         status: "completed",
       },
       {
@@ -2161,9 +1489,9 @@ describe("renderStatusContent", () => {
     const entries: ToolEntry[] = [
       makeEntry({ toolName: "bash", status: "completed" }),
       {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "INTENT:RESEARCH" },
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "1 skill selected: foo" },
         status: "completed",
       },
       {

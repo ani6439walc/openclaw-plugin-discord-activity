@@ -111,14 +111,21 @@ export type OrphanToolManager = {
   add(entry: OrphanEntry): void;
   get(toolCallId: string): OrphanEntry | undefined;
   remove(toolCallId: string): boolean;
-  pruneStale(): void;
+  pruneStale(overrideTtlMs?: number): void;
+};
+
+export type HookSnapshot = {
+  config: PluginConfig;
+  getToken: GetTokenFn;
 };
 
 export type HookDeps = {
   store: SessionStore;
   orphans: OrphanToolManager;
   getToken: GetTokenFn;
-  config: PluginConfig;
+  config: PluginConfig | (() => PluginConfig);
+  readSnapshot?: () => HookSnapshot;
+  isDisposed?: () => boolean;
   isRunSettled?: (runId: string) => Promise<boolean>;
 };
 

@@ -22,10 +22,11 @@ export function createOrphanManager(
     return entries.delete(toolCallId);
   }
 
-  function pruneStale(): void {
+  function pruneStale(overrideTtlMs?: number): void {
+    const effectiveTtlMs = overrideTtlMs ?? ttlMs;
     const now = Date.now();
     for (const [id, entry] of entries) {
-      if (now - entry.createdAt > ttlMs) {
+      if (now - entry.createdAt > effectiveTtlMs) {
         entries.delete(id);
       }
     }

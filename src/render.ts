@@ -19,7 +19,6 @@ import {
 import {
   DEFAULT_MAX_STATUS_MESSAGE_LENGTH,
   STATUS_MAX_ENTRIES,
-  STATUS_MAX_SUBAGENT_ENTRIES,
 } from "./constants.js";
 import { canonicalToolNameForDedupe, getDisplayToolName } from "./tool-name.js";
 import { HINDSIGHT_MEMORY_DECISION_ID_PREFIX } from "./hindsight-memory-status.js";
@@ -42,11 +41,6 @@ function formatDurationMs(durationMs: number): string {
     duration = `${Math.round(durationMs / 100) / 10}s`;
   }
   return duration;
-}
-
-function formatHeaderDuration(entry: ToolEntry): string {
-  if (typeof entry.durationMs !== "number") return "";
-  return formatDurationBadge(entry.durationMs);
 }
 
 function formatDurationBadge(durationMs: number): string {
@@ -83,36 +77,9 @@ function getGroupDurationMs(
       : authoritativeParent.durationMs;
   }
 
-  const parentDuration = parentEntry?.durationMs;
-  if (typeof parentDuration === "number") return parentDuration;
-
-  const childTools = group.filter(
-    (entry) =>
-      entry.toolName.startsWith(`${prefix}:`) &&
-      !isSubagentResultEntry(entry, prefix),
-  );
-
-  if (
-    childTools.length === 0 ||
-    childTools.some(
-      (entry) =>
-        entry.status === "pending" ||
-        typeof entry.startedAtMs !== "number" ||
-        typeof entry.durationMs !== "number",
-    )
-  ) {
-    return;
-  }
-
-  const startedAtMs = Math.min(
-    ...childTools.map((entry) => entry.startedAtMs as number),
-  );
-  const completedAtMs = Math.max(
-    ...childTools.map(
-      (entry) => (entry.startedAtMs as number) + (entry.durationMs as number),
-    ),
-  );
-  return Math.max(0, completedAtMs - startedAtMs);
+  return typeof parentEntry?.durationMs === "number"
+    ? parentEntry.durationMs
+    : undefined;
 }
 
 function getStatusStyle(status: ToolEntry["status"]): string {
@@ -184,30 +151,8 @@ function isSubagentToolEntry(entry: ToolEntry, prefix: string): boolean {
   return entry.toolName === prefix || entry.toolName.startsWith(`${prefix}:`);
 }
 
-function isSubagentResultEntry(entry: ToolEntry, prefix: string): boolean {
-  return entry.toolName === `${prefix}:result`;
-}
-
 function isMainAgentEntry(entry: ToolEntry): boolean {
   return entry.toolCallId === "agent" && entry.toolName === "agent";
-}
-
-function getSkillHarnessResultFields(entry: ToolEntry): DisplayField[] {
-  const resultText = entry.params?.text ?? "";
-  let cleanText = resultText;
-  const fenceMatch = resultText.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/m);
-  if (fenceMatch) {
-    cleanText = fenceMatch[1].trim();
-  }
-
-  try {
-    const obj = JSON.parse(cleanText);
-    if (obj !== null && typeof obj === "object" && !Array.isArray(obj)) {
-      return formatDisplayFields(obj);
-    }
-  } catch {}
-
-  return formatDisplayFields({ result: cleanText });
 }
 
 function createEntryFieldNodes(
@@ -529,16 +474,6 @@ function entryFieldsWithError(entry: ToolEntry): DisplayField[] {
   return fields;
 }
 
-function renderGroupNestedTool(entry: ToolEntry, prefix: string): string[] {
-  const name = sanitizeHeaderToken(
-    getDisplayToolName(entry.toolName.slice(prefix.length + 1)),
-  );
-  return [
-    `${GROUP_INDENT}${GROUP_MARK} ${name} ${ansiSpan(getStatusStyle(entry.status), getSubSuffix(entry.status))}${formatHeaderDuration(entry)}`,
-    ...renderGroupFields(entryFieldsWithError(entry), `${GROUP_INDENT}  `),
-  ];
-}
-
 /** Every non-blank error a group's entries carry, in history order, including both sources. */
 function collectGroupErrorMessages(group: readonly ToolEntry[]): string[] {
   const messages: string[] = [];
@@ -576,50 +511,10 @@ function renderDistinctErrorLines(messages: readonly string[]): string[] {
   return lines;
 }
 
-function renderGroupDetails(
-  prefix: InternalGroupName,
-  displayedTools: readonly ToolEntry[],
-  resultEntries: readonly ToolEntry[],
-  parentErrorEntry: ToolEntry | undefined,
-): string[] {
-  const resultLines = resultEntries.flatMap((resultEntry) =>
-    renderGroupFields(
-      prefix === "skill-harness"
-        ? getSkillHarnessResultFields(resultEntry)
-        : formatDisplayFields({ result: resultEntry.params?.text }),
-    ),
-  );
-  const bodyLines = displayedTools.flatMap((entry) =>
-    renderGroupNestedTool(entry, prefix),
-  );
-  bodyLines.push(...resultLines);
-  if (
-    parentErrorEntry?.error &&
-    !displayedTools.some((entry) => entry.error === parentErrorEntry.error) &&
-    !bodyLines.some((line) => line.includes(parentErrorEntry.error!))
-  ) {
-    bodyLines.push(
-      ...renderGroupFields(
-        formatDisplayFields({ error: parentErrorEntry.error }),
-      ),
-    );
-  }
-
-  return bodyLines;
-}
-
 function getGroupMessage(
   entry: ToolEntry,
   prefix: InternalGroupName,
 ): { fields: DisplayField[]; suffix?: string } {
-  if (isSubagentResultEntry(entry, prefix)) {
-    const fields =
-      prefix === "skill-harness"
-        ? getSkillHarnessResultFields(entry)
-        : formatDisplayFields({ result: entry.params?.text });
-    return { fields: fields.filter((field) => field.key !== "error") };
-  }
-
   const result: unknown = entry.params?.result;
   const note = validatedDecisionNote(entry.params?._decisionNote);
   const decisionSuffix = note ? ` · ${note}` : "";
@@ -657,13 +552,6 @@ function renderSubagentGroup(
   group = [...group].sort(
     (a, b) => (a.statusSequence ?? 0) - (b.statusSequence ?? 0),
   );
-  const realEntries = group.filter((e) => e.toolName.startsWith(`${prefix}:`));
-  const displayedTools = realEntries
-    .filter((entry) => !isSubagentResultEntry(entry, prefix))
-    .slice(-STATUS_MAX_SUBAGENT_ENTRIES);
-  const resultEntries = realEntries.filter((entry) =>
-    isSubagentResultEntry(entry, prefix),
-  );
   const parentEntry = findLastEntry(
     group,
     (entry) => entry.toolName === prefix,
@@ -672,11 +560,7 @@ function renderSubagentGroup(
   const hasError = group.some(
     (entry) => entry.status === "error" || entry.activityErrors?.length,
   );
-  const hasResult = realEntries.some((entry) =>
-    isSubagentResultEntry(entry, prefix),
-  );
-  const isOverallCompleted =
-    hasResult || authoritativeParent?.status === "completed";
+  const isOverallCompleted = authoritativeParent?.status === "completed";
   const parentSuffix =
     hasError && isOverallCompleted
       ? "♻︎"
@@ -684,37 +568,20 @@ function renderSubagentGroup(
         ? getSubSuffix(authoritativeParent.status)
         : hasError
           ? "✘"
-          : realEntries.length
-            ? getParentSuffix(realEntries)
-            : getParentSuffix(group);
-  const parentErrorEntry = group.find(
-    (entry) =>
-      entry.toolName === prefix && entry.status === "error" && entry.error,
-  );
+          : getParentSuffix(group);
   // Error history stays above the single latest producer status or result.
   const errorLines = renderDistinctErrorLines(collectGroupErrorMessages(group));
   let currentLines: string[] = [];
   for (let index = group.length - 1; index >= 0; index--) {
     const entry = group[index];
-    if (entry.toolName !== prefix && !isSubagentResultEntry(entry, prefix))
-      continue;
+    if (entry.toolName !== prefix) continue;
     const { fields, suffix } = getGroupMessage(entry, prefix);
     currentLines = renderGroupFields(fields);
     if (currentLines.length === 0) continue;
     if (suffix) currentLines[currentLines.length - 1] += suffix;
     break;
   }
-  const bodyLines =
-    realEntries.length === 0 || parentSuffix === "♻︎"
-      ? [...errorLines, ...currentLines]
-      : parentSuffix === "✘" && errorLines.length > 0
-        ? errorLines
-        : renderGroupDetails(
-            prefix,
-            displayedTools,
-            resultEntries,
-            parentErrorEntry,
-          );
+  const bodyLines = [...errorLines, ...currentLines];
 
   const parentStatus: ToolEntry["status"] =
     parentSuffix === "✘"

@@ -19,22 +19,16 @@ const DEFAULT_CONFIG = {
 };
 
 describe("resolveConfig", () => {
-  it("accepts a top-level Jev fallback with an environment SecretRef", () => {
-    const decisionModel = {
-      baseUrl: "https://bifrost.home-infra.weii.cloud/typesafe",
-      apiKey: {
-        source: "env",
-        provider: "default",
-        id: "BIFROST_VIRTUAL_KEY_OPENCLAW",
-      },
-      model: "jev-latest",
-    };
-    expect(resolveConfig({ decisionModel }).decisionModel).toEqual(
-      decisionModel,
-    );
+  it("ignores retired top-level decisionModel configuration", () => {
     expect(
-      resolveConfig({ decisionModel: { model: "jev-latest" } }).decisionModel,
-    ).toBeUndefined();
+      resolveConfig({
+        decisionModel: {
+          baseUrl: "https://bifrost.home-infra.weii.cloud/typesafe",
+          apiKey: "secret",
+          model: "jev-latest",
+        },
+      }),
+    ).toEqual(DEFAULT_CONFIG);
   });
 
   it("enables semantic reactions by default and honors explicit disable", () => {

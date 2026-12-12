@@ -127,7 +127,7 @@ describe("createLearnedNoticeHandler", () => {
     );
   });
 
-  it("passes the configured thinking level as reasoning, and none when unset", async () => {
+  it("passes the configured thinking level as reasoning, and omits temperature unless thinking is off", async () => {
     complete.mockResolvedValue({ text: "`alpha` changed." });
     const event = {
       to: "channel:123",
@@ -135,8 +135,13 @@ describe("createLearnedNoticeHandler", () => {
     };
     await handler()(event, discordCtx);
     await handler(undefined, undefined, "medium")(event, discordCtx);
+    await handler(undefined, undefined, "off")(event, discordCtx);
     expect(complete.mock.calls[0]![0]).not.toHaveProperty("reasoning");
+    expect(complete.mock.calls[0]![0]).not.toHaveProperty("temperature");
     expect(complete.mock.calls[1]![0].reasoning).toBe("medium");
+    expect(complete.mock.calls[1]![0]).not.toHaveProperty("temperature");
+    expect(complete.mock.calls[2]![0].reasoning).toBe("off");
+    expect(complete.mock.calls[2]![0].temperature).toBe(0.2);
   });
 
   it("resolves the model for the notice's agent", async () => {

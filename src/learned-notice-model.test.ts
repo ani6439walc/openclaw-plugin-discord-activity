@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { OpenClawConfig } from "../api.js";
+import type { OpenClawConfig } from "./api.js";
 import { resolveLearnedNoticeModel } from "./learned-notice-model.js";
 
 function config(defaultsUtility?: unknown): OpenClawConfig {

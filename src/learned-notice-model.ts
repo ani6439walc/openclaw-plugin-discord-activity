@@ -1,4 +1,4 @@
-import type { OpenClawConfig } from "../api.js";
+import type { OpenClawConfig } from "./api.js";
 
 type AgentConfigReader = (
   cfg: OpenClawConfig,

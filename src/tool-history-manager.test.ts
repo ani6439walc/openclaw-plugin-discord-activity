@@ -125,13 +125,7 @@ describe("ToolHistoryManager", () => {
       {
         toolCallId: "skill-harness",
         toolName: "skill-harness",
-        params: {},
-        status: "pending",
-      },
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "result data" },
+        params: { status: "routing" },
         status: "pending",
       },
       {
@@ -146,13 +140,7 @@ describe("ToolHistoryManager", () => {
       {
         toolCallId: "skill-harness",
         toolName: "skill-harness",
-        params: {},
-        status: "completed",
-      },
-      {
-        toolCallId: "skill-harness:result",
-        toolName: "skill-harness:result",
-        params: { text: "processed result" },
+        params: { result: "processed result" },
         status: "completed",
       },
     ];
@@ -160,33 +148,26 @@ describe("ToolHistoryManager", () => {
     manager.replaceSubagentGroup(history, "skill-harness", replacements);
 
     // Should replace the skill-harness group while keeping other entries
-    expect(history).toHaveLength(4);
+    expect(history).toHaveLength(3);
     expect(history[0].toolName).toBe("normal_tool");
     expect(history[1].toolName).toBe("skill-harness");
     expect(history[1].status).toBe("completed");
-    expect(history[2].toolName).toBe("skill-harness:result");
-    expect(history[2].params).toEqual({ text: "processed result" });
-    expect(history[3].toolName).toBe("another_tool");
+    expect(history[1].params).toEqual({ result: "processed result" });
+    expect(history[2].toolName).toBe("another_tool");
   });
 
   it("replaces non-contiguous subagent entries without leaving duplicates", () => {
-    const memorySearch: ToolEntry = {
-      toolCallId: "skill-harness:memory_search",
-      toolName: "skill-harness:memory_search",
-      params: { query: "hello" },
-      status: "completed",
-    };
-    const wikiSearch: ToolEntry = {
-      toolCallId: "skill-harness:wiki_search",
-      toolName: "skill-harness:wiki_search",
-      params: { query: "hello" },
+    const updated: ToolEntry = {
+      toolCallId: "skill-harness",
+      toolName: "skill-harness",
+      params: { result: "1 skill selected: foo" },
       status: "completed",
     };
     const history: ToolEntry[] = [
       {
-        toolCallId: "skill-harness",
+        toolCallId: "skill-harness-1",
         toolName: "skill-harness",
-        params: {},
+        params: { status: "routing" },
         status: "pending",
       },
       {
@@ -195,19 +176,48 @@ describe("ToolHistoryManager", () => {
         params: {},
         status: "pending",
       },
-      memorySearch,
-      wikiSearch,
+      {
+        toolCallId: "skill-harness-2",
+        toolName: "skill-harness",
+        params: { status: "evaluating" },
+        status: "pending",
+      },
     ];
 
-    manager.replaceSubagentGroup(history, "skill-harness", [
-      memorySearch,
-      wikiSearch,
-    ]);
+    manager.replaceSubagentGroup(history, "skill-harness", [updated]);
 
-    expect(history.map((entry) => entry.toolName)).toEqual([
-      "skill-harness:memory_search",
-      "skill-harness:wiki_search",
+    expect(history.map((entry) => entry.toolCallId)).toEqual([
+      "skill-harness",
       "hindsight-memory",
+    ]);
+  });
+
+  it("evicts retired prefixed subagent entries when replacing the group", () => {
+    const history: ToolEntry[] = [
+      {
+        toolCallId: "legacy-result",
+        toolName: "skill-harness:result",
+        params: { text: "legacy" },
+        status: "completed",
+      },
+      {
+        toolCallId: "normal-1",
+        toolName: "read",
+        params: {},
+        status: "completed",
+      },
+    ];
+    manager.replaceSubagentGroup(history, "skill-harness", [
+      {
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "1 skill selected: foo" },
+        status: "completed",
+      },
+    ]);
+    expect(history.map((entry) => entry.toolName)).toEqual([
+      "skill-harness",
+      "read",
     ]);
   });
 });

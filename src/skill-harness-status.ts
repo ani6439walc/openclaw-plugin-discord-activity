@@ -7,8 +7,8 @@ import {
 } from "./decision-gate-status.js";
 
 export const SKILL_HARNESS_EVENT_STREAM = "plugin:skill-harness";
-export const SKILL_HARNESS_EVENT_KIND = "skill-harness.pipeline";
-export const SKILL_HARNESS_TOOL = "skill-harness";
+const SKILL_HARNESS_EVENT_KIND = "skill-harness.pipeline";
+const SKILL_HARNESS_TOOL = "skill-harness";
 
 export function getSkillHarnessPipelineSessionKey(
   event: AgentPipelineEvent,

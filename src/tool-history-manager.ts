@@ -7,15 +7,23 @@ import type { PluginConfig } from "./config.js";
  * filtering, updating, replacing entries, and handling subagent groups.
  */
 export class ToolHistoryManager {
-  constructor(private config: PluginConfig) {}
+  private readonly getConfig: () => PluginConfig;
+
+  constructor(config: PluginConfig | (() => PluginConfig)) {
+    this.getConfig = typeof config === "function" ? config : () => config;
+  }
 
   /**
    * Adds a new tool entry to the history
    */
-  addEntry(history: ToolEntry[], entry: ToolEntry): void {
+  addEntry(
+    history: ToolEntry[],
+    entry: ToolEntry,
+    maxToolHistoryLength?: number,
+  ): void {
     this.ensureDisplayId(entry);
     history.push(entry);
-    this.trim(history);
+    this.trim(history, maxToolHistoryLength);
   }
 
   /**
@@ -39,14 +47,16 @@ export class ToolHistoryManager {
   /**
    * Trims the history to the maximum allowed length
    */
-  trim(history: ToolEntry[]): void {
-    while (history.length > this.config.maxToolHistoryLength) {
+  trim(history: ToolEntry[], maxToolHistoryLength?: number): void {
+    const maxLength =
+      maxToolHistoryLength ?? this.getConfig().maxToolHistoryLength;
+    while (history.length > maxLength) {
       history.shift();
     }
   }
 
   /**
-   * Checks if an entry is a subagent tool entry (either base or child)
+   * Checks if an entry belongs to a subagent group (including retired prefixed entries)
    */
   isSubagentEntry(entry: ToolEntry, prefix: SubagentToolName): boolean {
     return entry.toolName === prefix || entry.toolName.startsWith(`${prefix}:`);

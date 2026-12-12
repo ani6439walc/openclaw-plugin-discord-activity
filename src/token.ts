@@ -13,10 +13,7 @@ export type DiscordTokenResolution = BaseTokenResolution & {
   source: DiscordTokenSource;
 };
 
-export function normalizeDiscordToken(
-  raw: unknown,
-  path: string,
-): string | undefined {
+function normalizeDiscordToken(raw: unknown, path: string): string | undefined {
   let trimmed: string | undefined;
   try {
     trimmed = normalizeResolvedSecretInputString({ value: raw, path });

@@ -126,21 +126,15 @@ describe("latest ordinary tool detail budget", () => {
           : "hindsight-memory";
       const latest = decision(largeParams(5));
       const history = [
-        entry("group-first", {}, { toolName: firstGroup }),
         entry(
-          "group-first-child",
-          { phase: "discovery" },
-          {
-            toolName: `${firstGroup}:inspect`,
-          },
+          "group-first",
+          { result: "discovery complete" },
+          { toolName: firstGroup },
         ),
-        entry("group-second", {}, { toolName: secondGroup }),
         entry(
-          "group-second-child",
-          { phase: "implementation" },
-          {
-            toolName: `${secondGroup}:inspect`,
-          },
+          "group-second",
+          { result: "implementation complete" },
+          { toolName: secondGroup },
         ),
         entry("old-first", largeParams(2)),
         entry("old-second", largeParams(2)),

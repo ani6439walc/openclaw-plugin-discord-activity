@@ -1,13 +1,18 @@
 import {
   definePluginEntry,
+  logger,
   setApiLogger,
   type OpenClawConfig,
   type OpenClawPluginApi,
-} from "../api.js";
-import { resolveDiscordToken } from "../token.js";
-import { defaultStore, defaultOrphans } from "./session.js";
+} from "./api.js";
+import { resolveDiscordToken } from "./token.js";
+import {
+  defaultStore,
+  defaultOrphans,
+  registerActivityRuntimeInstance,
+} from "./session.js";
 import { createHookHandlers } from "./hooks.js";
-import { resolveConfig } from "./config.js";
+import { resolveConfig, type PluginConfig } from "./config.js";
 import { SKILL_HARNESS_EVENT_STREAM } from "./skill-harness-status.js";
 import { HINDSIGHT_MEMORY_EVENT_STREAM } from "./hindsight-memory-status.js";
 import {
@@ -32,13 +37,91 @@ import {
   removeAckReactionWithResult,
   resolveDmChannel,
 } from "./discord-api.js";
-import { createFallbackDecisionEvaluator } from "./decision-model.js";
 import { resolveAckReaction } from "openclaw/plugin-sdk/channel-feedback";
+
+const PLUGIN_ID = "discord-activity";
 
 function readCurrentHostConfig(api: OpenClawPluginApi): OpenClawConfig {
   return api.runtime?.config?.current
     ? (api.runtime.config.current() as OpenClawConfig)
     : api.config;
+}
+
+function createPluginConfigReader(
+  api: OpenClawPluginApi,
+): (snapshot?: OpenClawConfig) => PluginConfig {
+  const warnedInvalidObjects = new WeakSet<object>();
+  let warnedInvalidPrimitive = false;
+  let warnedCurrentThrow = false;
+  const startupConfig = resolveConfig(api.pluginConfig ?? {});
+  let lastValid = startupConfig;
+  let cachedRaw: unknown = api.pluginConfig;
+  let cachedHasLiveSnapshot = false;
+
+  return (snapshot?: OpenClawConfig) => {
+    const hasCurrentFn = typeof api.runtime?.config?.current === "function";
+    if (!hasCurrentFn) {
+      return startupConfig;
+    }
+
+    let liveCfg: OpenClawConfig;
+    if (snapshot) {
+      liveCfg = snapshot;
+    } else {
+      try {
+        liveCfg = api.runtime.config.current() as OpenClawConfig;
+        warnedCurrentThrow = false;
+      } catch (error) {
+        if (!warnedCurrentThrow) {
+          warnedCurrentThrow = true;
+          logger.warn(
+            "Unable to read live host config; retaining last valid plugin config.",
+            { error: String(error) },
+          );
+        }
+        return lastValid;
+      }
+    }
+
+    const pluginsSection = (
+      liveCfg as {
+        plugins?: { entries?: Record<string, { config?: unknown }> };
+      }
+    )?.plugins;
+    const raw = pluginsSection?.entries?.[PLUGIN_ID]?.config;
+
+    if (cachedHasLiveSnapshot && raw === cachedRaw) {
+      return lastValid;
+    }
+
+    if (
+      raw !== undefined &&
+      (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    ) {
+      if (typeof raw === "object" && raw !== null) {
+        if (!warnedInvalidObjects.has(raw)) {
+          warnedInvalidObjects.add(raw);
+          logger.warn(
+            "Invalid live discord-activity plugin config; using defaults.",
+          );
+        }
+      } else if (!warnedInvalidPrimitive) {
+        warnedInvalidPrimitive = true;
+        logger.warn(
+          "Invalid live discord-activity plugin config; using defaults.",
+        );
+      }
+      lastValid = resolveConfig({});
+      cachedRaw = raw;
+      cachedHasLiveSnapshot = true;
+      return lastValid;
+    }
+
+    lastValid = resolveConfig(raw ?? {});
+    cachedRaw = raw;
+    cachedHasLiveSnapshot = true;
+    return lastValid;
+  };
 }
 
 function resolveAmbientNoticeOwnerId(
@@ -61,7 +144,7 @@ function resolveAmbientNoticeOwnerId(
 }
 
 export default definePluginEntry({
-  id: "discord-activity",
+  id: PLUGIN_ID,
   name: "Discord Activity",
   description:
     "Shows live agent and tool activity as a Discord message that is updated and deleted when the agent finishes.",
@@ -70,10 +153,12 @@ export default definePluginEntry({
       setApiLogger(api.logger);
     }
 
-    const config = resolveConfig(api.pluginConfig ?? {});
+    const getPluginConfig = createPluginConfigReader(api);
+    let disposed = false;
     const handlers = createHookHandlers({
       store: defaultStore,
       orphans: defaultOrphans,
+      isDisposed: () => disposed,
       isRunSettled: async (runId) => {
         const result = await api.runtime.subagent.waitForRun({
           runId,
@@ -95,69 +180,54 @@ export default definePluginEntry({
       },
       getToken: (accountId?: string) =>
         resolveDiscordToken(readCurrentHostConfig(api), { accountId }).token,
-      config,
+      config: getPluginConfig,
+      readSnapshot: () => {
+        const cfg = readCurrentHostConfig(api);
+        return {
+          config: getPluginConfig(cfg),
+          getToken: (accountId?: string) =>
+            resolveDiscordToken(cfg, { accountId }).token,
+        };
+      },
     });
 
-    if (config.messageReaction?.enabled) {
-      const lifecycle = api.lifecycle;
-      const runInBackgroundContext =
-        lifecycle?.runInBackgroundContext?.bind(lifecycle);
-      const reactionHandler = createMessageReactionHandler({
-        config: config.messageReaction,
-        runInBackgroundContext,
-        prepareOperation: () => {
-          const cfg = readCurrentHostConfig(api);
-          return {
-            resolveDecisionModel: (agentId) =>
-              resolveAgentConfig(cfg, agentId)?.decisionModel,
-            resolveGlobalDecisionModel: () =>
-              cfg.agents?.defaults?.decisionModel,
-            evaluateFallback: config.decisionModel
-              ? createFallbackDecisionEvaluator(config.decisionModel, cfg)
-              : undefined,
-            getToken: (accountId) =>
-              resolveDiscordToken(cfg, { accountId }).token,
-            resolveAckReaction: (agentId, accountId) =>
-              resolveAckReaction(cfg, agentId, {
-                channel: "discord",
-                accountId: normalizeAccountId(accountId),
-              }),
-          };
-        },
-        getSessionEntry: (agentId, sessionKey) =>
-          api.runtime.agent.session.getSessionEntryAsync({
-            agentId,
-            sessionKey,
-            readConsistency: "latest",
-          }),
-        evaluate: (batch, options) =>
-          api.runtime.decisions.evaluate(batch, options),
-        resolveDmChannel,
-        addReaction: addReactionWithResult,
-        removeAckReaction: removeAckReactionWithResult,
-      });
-      const onLifecycleAbort = () => {
-        void reactionHandler.stop();
-      };
-      if (lifecycle?.signal) {
-        if (lifecycle.signal.aborted) {
-          void reactionHandler.stop();
-        } else {
-          lifecycle.signal.addEventListener("abort", onLifecycleAbort, {
-            once: true,
-          });
-        }
-      }
-      lifecycle?.onDispose?.(() => {
-        lifecycle.signal?.removeEventListener("abort", onLifecycleAbort);
-        return reactionHandler.stop();
-      });
-      api.on("message_received", reactionHandler.onMessageReceived);
-      api.on("gateway_stop", () => {
-        lifecycle?.signal?.removeEventListener("abort", onLifecycleAbort);
-        return reactionHandler.stop();
-      });
-    }
+    const lifecycle = api.lifecycle;
+    const runInBackgroundContext =
+      lifecycle?.runInBackgroundContext?.bind(lifecycle);
+    const reactionHandler = createMessageReactionHandler({
+      config: () => getPluginConfig().messageReaction,
+      runInBackgroundContext,
+      prepareOperation: () => {
+        const cfg = readCurrentHostConfig(api);
+        const pluginConfig = getPluginConfig(cfg);
+        return {
+          messageReaction: pluginConfig.messageReaction,
+          resolveDecisionModel: (agentId) =>
+            resolveAgentConfig(cfg, agentId)?.decisionModel,
+          resolveGlobalDecisionModel: () => cfg.agents?.defaults?.decisionModel,
+          getToken: (accountId) =>
+            resolveDiscordToken(cfg, { accountId }).token,
+          resolveAckReaction: (agentId, accountId) =>
+            resolveAckReaction(cfg, agentId, {
+              channel: "discord",
+              accountId: normalizeAccountId(accountId),
+            }),
+        };
+      },
+      getSessionEntry: (agentId, sessionKey) =>
+        api.runtime.agent.session.getSessionEntryAsync({
+          agentId,
+          sessionKey,
+          readConsistency: "latest",
+        }),
+      evaluate: (batch, options) =>
+        api.runtime.decisions.evaluate(batch, options),
+      resolveDmChannel,
+      addReaction: addReactionWithResult,
+      removeAckReaction: removeAckReactionWithResult,
+    });
+
+    api.on("message_received", reactionHandler.onMessageReceived);
     api.on("message_received", handlers.onMessageReceived);
     api.on("before_tool_call", handlers.onBeforeToolCall);
     api.on("after_tool_call", handlers.onAfterToolCall);
@@ -167,6 +237,7 @@ export default definePluginEntry({
       createLearnedNoticeHandler({
         prepareOperation: () => {
           const cfg = readCurrentHostConfig(api);
+          const pluginConfig = getPluginConfig(cfg);
           const configuredAgentIds = listAgentIds(cfg);
           const ambientOwnerId = resolveAmbientNoticeOwnerId(
             cfg,
@@ -184,16 +255,16 @@ export default definePluginEntry({
             resolveAgentDir: (agentId) => resolveAgentDir(cfg, agentId),
             resolveModel: (agentId) =>
               resolveLearnedNoticeModel({
-                configured: config.skillLearnedNotice?.model,
+                configured: pluginConfig.skillLearnedNotice?.model,
                 cfg,
                 agentId,
                 resolveAgentConfig,
               }),
+            thinking: pluginConfig.skillLearnedNotice?.thinking,
+            promptAppend: pluginConfig.skillLearnedNotice?.promptAppend,
           };
         },
         complete: (params) => api.runtime.llm.complete(params),
-        thinking: config.skillLearnedNotice?.thinking,
-        promptAppend: config.skillLearnedNotice?.promptAppend,
       }),
       { timeoutMs: LEARNED_NOTICE_HOOK_TIMEOUT_MS },
     );
@@ -206,8 +277,6 @@ export default definePluginEntry({
       streams: ["lifecycle"],
       handle: handlers.onAgentLifecycleEvent,
     });
-    api.on("before_compaction", handlers.onBeforeCompaction);
-    api.on("after_compaction", handlers.onAfterCompaction);
     api.agent.events.registerAgentEventSubscription({
       id: "discord-activity:skill-harness-pipeline",
       streams: [SKILL_HARNESS_EVENT_STREAM],
@@ -217,6 +286,43 @@ export default definePluginEntry({
       id: "discord-activity:hindsight-memory-pipeline",
       streams: [HINDSIGHT_MEMORY_EVENT_STREAM],
       handle: handlers.onHindsightMemoryPipelineEvent,
+    });
+    api.on("before_compaction", handlers.onBeforeCompaction);
+    api.on("after_compaction", handlers.onAfterCompaction);
+
+    const releaseRuntime = registerActivityRuntimeInstance();
+    let replacing = false;
+    const dispose = (
+      forceClearTimers = false,
+      preserveTimers = false,
+    ): Promise<void> => {
+      if (!disposed) {
+        disposed = true;
+        lifecycle?.signal?.removeEventListener("abort", onLifecycleAbort);
+      }
+      releaseRuntime(forceClearTimers, preserveTimers);
+      return reactionHandler.stop();
+    };
+    const onLifecycleAbort = () => {
+      void dispose(false, replacing);
+    };
+    if (lifecycle?.signal) {
+      if (lifecycle.signal.aborted) {
+        void dispose(false, replacing);
+      } else {
+        lifecycle.signal.addEventListener("abort", onLifecycleAbort, {
+          once: true,
+        });
+      }
+    }
+    lifecycle?.onDispose?.(() => dispose(false, replacing));
+    api.on("gateway_stop", (event?: { reason?: string }) => {
+      if (event?.reason === "plugin replacement") {
+        replacing = true;
+        return dispose(false, true);
+      }
+      replacing = false;
+      return dispose(true, false);
     });
   },
 });

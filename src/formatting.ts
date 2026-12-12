@@ -187,7 +187,7 @@ function getSortWeight(key: string): number {
   return 0;
 }
 
-export const TOOL_INTENT_KEYS = [
+const TOOL_INTENT_KEYS = [
   "title",
   "label",
   "taskName",

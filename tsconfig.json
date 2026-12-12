@@ -12,8 +12,8 @@
     "declarationMap": true,
     "sourceMap": true,
     "outDir": "./dist",
-    "rootDir": "."
+    "rootDir": "./src"
   },
-  "include": ["./*.ts", "./src/**/*.ts"],
-  "exclude": ["./**/*.test.ts", "./dist/**", "./node_modules/**"]
+  "include": ["./src/**/*.ts"],
+  "exclude": ["./src/**/*.test.ts", "./dist/**", "./node_modules/**"]
 }

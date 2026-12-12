@@ -668,4 +668,116 @@ describe("deleteMessageWithResult", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it("retries per-attempt fetch timeouts and classifies exhaustion as retryable", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const deletePromise = deleteMessageWithResult(
+      "channel_1",
+      "status_1",
+      "token",
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(deletePromise).resolves.toEqual({
+      deleted: false,
+      retryable: true,
+      reason: "network-error",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not retry when the caller abort signal fires", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason ?? new Error("aborted")),
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const reactionPromise = addReactionWithResult(
+      "channel_1",
+      "msg_1",
+      "🎉",
+      "token",
+      controller.signal,
+    );
+    controller.abort();
+    await expect(reactionPromise).resolves.toEqual({
+      outcome: "uncertain",
+      reason: "aborted",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("bounds stalled response bodies within each attempt timeout and retries", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: () => new Promise<string>(() => {}),
+        }) as unknown as Response,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sendPromise = sendMessageWithResult("channel_1", "hello", "token");
+    await vi.runAllTimersAsync();
+
+    await expect(sendPromise).resolves.toEqual({
+      outcome: "uncertain",
+      reason: "network-error",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("honors Retry-After header on 429 without retrying early when the 429 body stalls", async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(async () => {});
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ "retry-after": "60" }),
+        body: { cancel },
+        text: () => new Promise<string>(() => {}),
+      } as unknown as Response)
+      .mockResolvedValueOnce(jsonResponse({ id: "status_after_rl" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sendPromise = sendMessageWithResult("channel_1", "hello", "token");
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(sendPromise).resolves.toEqual(
+      expect.objectContaining({
+        outcome: "applied",
+        messageId: "status_after_rl",
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

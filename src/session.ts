@@ -1,4 +1,4 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import type { SessionEntry } from "./types.js";
 import {
   needsCodeModePreviewPreparation,
@@ -18,11 +18,7 @@ import {
   renderStatusContentWithState,
   SUBAGENT_GROUP_NAMES,
 } from "./render.js";
-import {
-  clearSessionTimer,
-  clearAllSessionTimers,
-  isEmptyStatusContent,
-} from "./helpers.js";
+import { clearAllSessionTimers, isEmptyStatusContent } from "./helpers.js";
 import {
   DEFAULT_MAX_STATUS_MESSAGE_LENGTH,
   DELETE_RECOVERY_DELAY_MS,
@@ -30,18 +26,61 @@ import {
 
 // Gateway and agent generations load separate copies of this module.
 const ACTIVITY_RUNTIME_KEY = Symbol.for("discord-activity:activity-state:v1");
-const activityGlobal = globalThis as typeof globalThis & {
-  [ACTIVITY_RUNTIME_KEY]?: {
-    readonly store: ReturnType<typeof createSessionStore>;
-    readonly orphans: ReturnType<typeof createOrphanManager>;
-  };
+type ActivityRuntimeState = {
+  readonly store: ReturnType<typeof createSessionStore>;
+  readonly orphans: ReturnType<typeof createOrphanManager>;
+  activeRegistrations?: number;
+  hasRegistered?: boolean;
 };
-export const { store: defaultStore, orphans: defaultOrphans } = (activityGlobal[
-  ACTIVITY_RUNTIME_KEY
-] ??= {
+const activityGlobal = globalThis as typeof globalThis & {
+  [ACTIVITY_RUNTIME_KEY]?: ActivityRuntimeState;
+};
+const activityRuntimeState = (activityGlobal[ACTIVITY_RUNTIME_KEY] ??= {
   store: createSessionStore(),
   orphans: createOrphanManager(),
+  activeRegistrations: 0,
+  hasRegistered: false,
 });
+export const { store: defaultStore, orphans: defaultOrphans } =
+  activityRuntimeState;
+
+function canArmSessionTimers(): boolean {
+  return !(
+    activityRuntimeState.hasRegistered &&
+    (activityRuntimeState.activeRegistrations ?? 0) === 0
+  );
+}
+
+function clearAllDefaultSessionTimers(): void {
+  for (const session of defaultStore.sessions.values()) {
+    clearAllSessionTimers(session);
+  }
+}
+
+export function registerActivityRuntimeInstance(): (
+  forceClearTimers?: boolean,
+  preserveTimers?: boolean,
+) => void {
+  activityRuntimeState.hasRegistered = true;
+  activityRuntimeState.activeRegistrations =
+    (activityRuntimeState.activeRegistrations ?? 0) + 1;
+  let released = false;
+  return (forceClearTimers = false, preserveTimers = false) => {
+    if (!released) {
+      released = true;
+      activityRuntimeState.activeRegistrations = Math.max(
+        0,
+        (activityRuntimeState.activeRegistrations ?? 1) - 1,
+      );
+    }
+    if (
+      forceClearTimers ||
+      (!preserveTimers && activityRuntimeState.activeRegistrations === 0)
+    ) {
+      clearAllDefaultSessionTimers();
+    }
+  };
+}
 
 function resetSessionState(session: SessionEntry) {
   session.toolHistory = [];
@@ -285,6 +324,11 @@ export function scheduleSessionCleanup(
 
   if (session.clearTimer) {
     clearTimeout(session.clearTimer);
+    session.clearTimer = undefined;
+  }
+
+  if (!canArmSessionTimers()) {
+    return;
   }
 
   session.clearTimer = setTimeout(() => {
@@ -395,6 +439,11 @@ function startMaxDisplayTimer(
 ) {
   if (session.maxDisplayTimer) {
     clearTimeout(session.maxDisplayTimer);
+    session.maxDisplayTimer = undefined;
+  }
+
+  if (!canArmSessionTimers()) {
+    return;
   }
 
   session.maxDisplayTimer = setTimeout(() => {
@@ -440,8 +489,9 @@ export async function updateStatusMessage(
   maxDisplayMs?: number,
   maxStatusMessageLength = DEFAULT_MAX_STATUS_MESSAGE_LENGTH,
   replyMode: "all" | "direct" = "all",
+  liveGetToken: (accountId?: string) => string = getToken,
+  isDisposed?: () => boolean,
 ) {
-  const priorOp = session.pendingOp;
   const expectedGeneration = session.generation;
   const expectedOwner = session.ownerSessionKey;
   const isExpectedCurrentSession = () =>
@@ -458,206 +508,200 @@ export async function updateStatusMessage(
     session.statusMessageId &&
     maxDisplayMs &&
     maxDisplayMs > 0 &&
+    !isDisposed?.() &&
     isExpectedCurrentSession()
   ) {
-    startMaxDisplayTimer(session, session.contextKey, maxDisplayMs, getToken);
+    startMaxDisplayTimer(
+      session,
+      session.contextKey,
+      maxDisplayMs,
+      liveGetToken,
+    );
   }
 
-  const op = (async () => {
-    if (priorOp) {
-      logger.debug("[update_status_message] waiting for pending op...");
-      try {
-        await priorOp;
-      } catch (err) {
-        logger.warn("[update_status_message] pending op failed.", {
-          error: String(err),
-        });
-      }
-    }
-
-    if (!isExpectedCurrentSession()) return;
-
-    if (needsCodeModePreviewPreparation(session.toolHistory)) {
-      await prepareCodeModePreviews(session.toolHistory);
+  await runSerializedSessionOperation(
+    session,
+    "update_status_message",
+    async () => {
       if (!isExpectedCurrentSession()) return;
-    }
 
-    const { content, displayState, preparationComplete } =
-      renderStatusContentWithState(
-        session.toolHistory,
-        isFinal,
-        maxStatusMessageLength,
-        getSessionDisplayFloor(session),
-      );
-
-    if (preparationComplete) {
-      // Phase transitions survive even rejected sends; length-based degradation still follows delivery.
-      const floor = mergeStatusDisplayStates(session.monotonicSafetyFloor);
-      for (const name of SUBAGENT_GROUP_NAMES) {
-        floor[`group:${name}`] = "removed";
-      }
-      session.monotonicSafetyFloor = floor;
-    }
-
-    if (isEmptyStatusContent(content)) return;
-
-    const operationGetToken = memoizeTokenForOperation(getToken);
-    async function createCard(): Promise<void> {
-      const isRetryingUncertainCreate = session.statusCreateNonce !== undefined;
-      const createNonce = session.statusCreateNonce ?? createMessageNonce();
-      const replyToId =
-        replyMode === "all" ||
-        isCanonicalDirectSessionKey(session.ownerSessionKey)
-          ? session.userMessageId
-          : undefined;
-      const result = await sendDiscordStatusWithDmFallbackWithResult(
-        operationGetToken,
-        session,
-        content,
-        replyToId,
-        createNonce,
-      );
-      if (result.outcome === "applied" && result.channelId) {
-        // An inbound message during the POST may have rewritten channelId (DMs arrive addressed
-        // to the user id); the card lives where it was actually posted.
-        session.channelId = result.channelId;
+      if (needsCodeModePreviewPreparation(session.toolHistory)) {
+        await prepareCodeModePreviews(session.toolHistory);
+        if (!isExpectedCurrentSession()) return;
       }
 
-      if (!isExpectedCurrentSession()) {
-        if (result.outcome === "applied" && result.messageId) {
-          await deleteStatusMessageWithRecovery(
+      const { content, displayState, preparationComplete } =
+        renderStatusContentWithState(
+          session.toolHistory,
+          isFinal,
+          maxStatusMessageLength,
+          getSessionDisplayFloor(session),
+        );
+
+      if (preparationComplete) {
+        // Phase transitions survive even rejected sends; length-based degradation still follows delivery.
+        const floor = mergeStatusDisplayStates(session.monotonicSafetyFloor);
+        for (const name of SUBAGENT_GROUP_NAMES) {
+          floor[`group:${name}`] = "removed";
+        }
+        session.monotonicSafetyFloor = floor;
+      }
+
+      if (isEmptyStatusContent(content)) return;
+
+      const operationGetToken = memoizeTokenForOperation(getToken);
+      async function createCard(): Promise<void> {
+        const isRetryingUncertainCreate =
+          session.statusCreateNonce !== undefined;
+        const createNonce = session.statusCreateNonce ?? createMessageNonce();
+        const replyToId =
+          replyMode === "all" ||
+          isCanonicalDirectSessionKey(session.ownerSessionKey)
+            ? session.userMessageId
+            : undefined;
+        const result = await sendDiscordStatusWithDmFallbackWithResult(
+          operationGetToken,
+          session,
+          content,
+          replyToId,
+          createNonce,
+        );
+        if (result.outcome === "applied" && result.channelId) {
+          // An inbound message during the POST may have rewritten channelId (DMs arrive addressed
+          // to the user id); the card lives where it was actually posted.
+          session.channelId = result.channelId;
+        }
+
+        if (!isExpectedCurrentSession()) {
+          if (result.outcome === "applied" && result.messageId) {
+            await deleteStatusMessageWithRecovery(
+              session,
+              result.messageId,
+              "late_status_create",
+              operationGetToken,
+              liveGetToken,
+            );
+          }
+          return;
+        }
+
+        if (result.outcome === "uncertain") {
+          session.statusCreateNonce = createNonce;
+          session.contentDeliveryUncertain = true;
+          commitDisplayState(session, displayState, "uncertain");
+          return;
+        }
+
+        if (result.outcome !== "applied" || !result.messageId) {
+          // A deleted reply target or channel cannot be repaired by more POSTs.
+          if (session.statusCardRecovery && result.status === 404)
+            session.statusCardRecovery = "exhausted";
+          return;
+        }
+
+        session.statusCreateNonce = undefined;
+        session.statusMessageId = result.messageId;
+        session.contentDeliveryUncertain = isRetryingUncertainCreate;
+        logger.info(`created status message ${session.statusMessageId}.`, {
+          contextKey: session.contextKey,
+          channelId: session.channelId,
+          generation: session.generation,
+        });
+
+        if (
+          maxDisplayMs &&
+          maxDisplayMs > 0 &&
+          !session.compactionActive &&
+          !session.overflowRecoveryPending &&
+          !isDisposed?.()
+        ) {
+          startMaxDisplayTimer(
             session,
-            result.messageId,
-            "late_status_create",
-            operationGetToken,
-            getToken,
+            session.contextKey,
+            maxDisplayMs,
+            liveGetToken,
           );
+        }
+
+        if (!isRetryingUncertainCreate) {
+          session.lastRenderedContent = content;
+          session.contentDeliveryUncertain = false;
+          commitDisplayState(session, displayState, "applied");
+        }
+      }
+
+      if (!session.statusMessageId) {
+        if (
+          (session.finalized && (!isFinal || session.statusCardRecovery)) ||
+          session.statusCardRecovery === "exhausted"
+        )
+          return;
+        await createCard();
+        // A nonce replay can return an earlier payload. Reconcile it through the
+        // same edit path as an existing card, including Unknown Message recovery.
+        if (!isExpectedCurrentSession() || !session.contentDeliveryUncertain)
+          return;
+      }
+      if (!session.statusMessageId) return;
+      if (
+        session.lastRenderedContent === content &&
+        !session.contentDeliveryUncertain
+      ) {
+        commitDisplayState(session, displayState, "applied");
+        logger.debug(
+          "skipped status message edit because content is unchanged.",
+        );
+        return;
+      }
+
+      const messageId = session.statusMessageId;
+      const result = await editDiscordStatusMessageWithResult(
+        operationGetToken,
+        session.channelId,
+        messageId,
+        content,
+        session.accountId,
+      );
+
+      if (session.statusMessageId !== messageId) return;
+      if (result.reason === "unknown-message") {
+        session.statusMessageId = undefined;
+        session.statusCreateNonce = undefined;
+        session.lastRenderedContent = undefined;
+        session.contentDeliveryUncertain = undefined;
+        session.statusCardRecovery = session.statusCardRecovery
+          ? "exhausted"
+          : "attempted";
+        if (!isExpectedCurrentSession()) return;
+        logger.info("Discord status message is missing.", {
+          contextKey: session.contextKey,
+          generation: session.generation,
+          messageId,
+          finalized: session.finalized,
+          recovery: session.statusCardRecovery,
+        });
+        // Terminal cleanup retains the normal handoff window for queued replies.
+        if (
+          !session.finalized &&
+          !isFinal &&
+          session.statusCardRecovery === "attempted" &&
+          defaultStore.hasVisibleStatusState(session)
+        ) {
+          await createCard();
         }
         return;
       }
+      if (!isExpectedCurrentSession()) return;
 
-      if (result.outcome === "uncertain") {
-        session.statusCreateNonce = createNonce;
-        session.contentDeliveryUncertain = true;
-        commitDisplayState(session, displayState, "uncertain");
-        return;
-      }
-
-      if (result.outcome !== "applied" || !result.messageId) {
-        // A deleted reply target or channel cannot be repaired by more POSTs.
-        if (session.statusCardRecovery && result.status === 404)
-          session.statusCardRecovery = "exhausted";
-        return;
-      }
-
-      session.statusCreateNonce = undefined;
-      session.statusMessageId = result.messageId;
-      session.contentDeliveryUncertain = isRetryingUncertainCreate;
-      logger.info(`created status message ${session.statusMessageId}.`, {
-        contextKey: session.contextKey,
-        channelId: session.channelId,
-        generation: session.generation,
-      });
-
-      if (
-        maxDisplayMs &&
-        maxDisplayMs > 0 &&
-        !session.compactionActive &&
-        !session.overflowRecoveryPending
-      ) {
-        startMaxDisplayTimer(
-          session,
-          session.contextKey,
-          maxDisplayMs,
-          getToken,
-        );
-      }
-
-      if (!isRetryingUncertainCreate) {
+      if (result.outcome === "applied") {
         session.lastRenderedContent = content;
         session.contentDeliveryUncertain = false;
         commitDisplayState(session, displayState, "applied");
+        logger.debug("updated status message.");
+      } else if (result.outcome === "uncertain") {
+        session.contentDeliveryUncertain = true;
+        commitDisplayState(session, displayState, "uncertain");
       }
-    }
-
-    if (!session.statusMessageId) {
-      if (
-        (session.finalized && (!isFinal || session.statusCardRecovery)) ||
-        session.statusCardRecovery === "exhausted"
-      )
-        return;
-      await createCard();
-      // A nonce replay can return an earlier payload. Reconcile it through the
-      // same edit path as an existing card, including Unknown Message recovery.
-      if (!isExpectedCurrentSession() || !session.contentDeliveryUncertain)
-        return;
-    }
-    if (!session.statusMessageId) return;
-    if (
-      session.lastRenderedContent === content &&
-      !session.contentDeliveryUncertain
-    ) {
-      commitDisplayState(session, displayState, "applied");
-      logger.debug("skipped status message edit because content is unchanged.");
-      return;
-    }
-
-    const messageId = session.statusMessageId;
-    const result = await editDiscordStatusMessageWithResult(
-      operationGetToken,
-      session.channelId,
-      messageId,
-      content,
-      session.accountId,
-    );
-
-    if (session.statusMessageId !== messageId) return;
-    if (result.reason === "unknown-message") {
-      session.statusMessageId = undefined;
-      session.statusCreateNonce = undefined;
-      session.lastRenderedContent = undefined;
-      session.contentDeliveryUncertain = undefined;
-      session.statusCardRecovery = session.statusCardRecovery
-        ? "exhausted"
-        : "attempted";
-      if (!isExpectedCurrentSession()) return;
-      logger.info("Discord status message is missing.", {
-        contextKey: session.contextKey,
-        generation: session.generation,
-        messageId,
-        finalized: session.finalized,
-        recovery: session.statusCardRecovery,
-      });
-      // Terminal cleanup retains the normal handoff window for queued replies.
-      if (
-        !session.finalized &&
-        !isFinal &&
-        session.statusCardRecovery === "attempted" &&
-        defaultStore.hasVisibleStatusState(session)
-      ) {
-        await createCard();
-      }
-      return;
-    }
-    if (!isExpectedCurrentSession()) return;
-
-    if (result.outcome === "applied") {
-      session.lastRenderedContent = content;
-      session.contentDeliveryUncertain = false;
-      commitDisplayState(session, displayState, "applied");
-      logger.debug("updated status message.");
-    } else if (result.outcome === "uncertain") {
-      session.contentDeliveryUncertain = true;
-      commitDisplayState(session, displayState, "uncertain");
-    }
-  })();
-  session.pendingOp = op;
-
-  try {
-    await op;
-  } finally {
-    if (session.pendingOp === op) {
-      session.pendingOp = undefined;
-    }
-  }
+    },
+  );
 }

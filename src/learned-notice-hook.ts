@@ -1,4 +1,4 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import type { ThinkingLevel } from "./config.js";
 import { parseLearnedNotice, type LearnedChange } from "./learned-notice.js";
 import { loadSkillDiff } from "./learned-notice-diff.js";
@@ -60,7 +60,7 @@ export type LearnedNoticeCompletion = (params: {
   systemPrompt: string;
   purpose: string;
   maxTokens: number;
-  temperature: number;
+  temperature?: number;
   signal: AbortSignal;
 }) => Promise<{ text: string }>;
 
@@ -143,6 +143,10 @@ export type LearnedNoticeOperationResolvers = {
   resolveModel?: (agentId: string | undefined) => string | undefined;
   /** Validated source-agent ownership resolved from `ctx.sessionKey` against the operation snapshot. */
   resolveNoticeOwner?: (sessionKey: string | undefined) => LearnedNoticeOwner;
+  /** Thinking level resolved from the operation snapshot. */
+  thinking?: ThinkingLevel;
+  /** Extra system prompt text resolved from the operation snapshot. */
+  promptAppend?: string;
 };
 
 type LearnedNoticeBaseDeps = {
@@ -150,9 +154,9 @@ type LearnedNoticeBaseDeps = {
   resolveAgentId?: (sessionKey: string) => string | undefined;
   complete: LearnedNoticeCompletion;
   /** Thinking level for the rewrite; undefined sends none, so the host and model decide. */
-  thinking?: ThinkingLevel;
+  thinking?: ThinkingLevel | (() => ThinkingLevel | undefined);
   /** Appended to the system prompt, e.g. the language of the message. */
-  promptAppend?: string;
+  promptAppend?: string | (() => string | undefined);
   now?: () => number;
 };
 
@@ -280,7 +284,6 @@ function resolveFallbackOwner(
  */
 export function createLearnedNoticeHandler(deps: LearnedNoticeDeps) {
   const now = deps.now ?? Date.now;
-  const systemPrompt = buildSystemPrompt(deps.promptAppend);
 
   return async function onLearnedNoticeSending(
     event: MessageSendingEvent,
@@ -325,17 +328,30 @@ export function createLearnedNoticeHandler(deps: LearnedNoticeDeps) {
     }
     try {
       const model = resolvers.resolveModel?.(agentId);
+      const thinking =
+        resolvers.thinking !== undefined
+          ? resolvers.thinking
+          : typeof deps.thinking === "function"
+            ? deps.thinking()
+            : deps.thinking;
+      const promptAppend =
+        resolvers.promptAppend !== undefined
+          ? resolvers.promptAppend
+          : typeof deps.promptAppend === "function"
+            ? deps.promptAppend()
+            : deps.promptAppend;
+      const systemPrompt = buildSystemPrompt(promptAppend);
       const result = await deps.complete({
         ...(completionAgentId ? { agentId: completionAgentId } : {}),
         ...(model ? { model } : {}),
-        ...(deps.thinking ? { reasoning: deps.thinking } : {}),
+        ...(thinking ? { reasoning: thinking } : {}),
         messages: [
           { role: "user", content: buildPrompt(event.content, diffs) },
         ],
         systemPrompt,
         purpose: "discord-activity.learned-notice",
         maxTokens: 600,
-        temperature: 0.2,
+        ...(thinking === "off" ? { temperature: 0.2 } : {}),
         signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
       });
       const content = normalizeNoticeReply(

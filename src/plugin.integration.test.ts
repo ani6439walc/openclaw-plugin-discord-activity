@@ -3,8 +3,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import plugin from "../index.js";
-import { resetApiLogger, type OpenClawPluginApi } from "../api.js";
+import plugin from "./index.js";
+import { resetApiLogger, type OpenClawPluginApi } from "./api.js";
 import { defaultStore } from "./session.js";
 import { recentReactionEmojis } from "./message-reaction.js";
 
@@ -14,6 +14,16 @@ describe("plugin", () => {
   afterEach(() => {
     defaultStore.sessions.clear();
     defaultStore.contexts.clear();
+    const runtimeState = (
+      globalThis as Record<
+        symbol,
+        { activeRegistrations?: number; hasRegistered?: boolean } | undefined
+      >
+    )[Symbol.for("discord-activity:activity-state:v1")];
+    if (runtimeState) {
+      runtimeState.activeRegistrations = 0;
+      runtimeState.hasRegistered = false;
+    }
     recentReactionEmojis().splice(0);
     resetApiLogger();
     vi.clearAllTimers();
@@ -135,10 +145,8 @@ describe("plugin", () => {
     const hook = (name: string) =>
       vi
         .mocked(mockApi.on)
-        .mock.calls.find(([registered]) => registered === name)![1] as (
-        event: object,
-        ctx: object,
-      ) => Promise<unknown>;
+        .mock.calls.filter(([registered]) => registered === name)
+        .at(-1)![1] as (event: object, ctx: object) => Promise<unknown>;
     const sessionKey = "agent:main:discord:channel:123";
     const ctx = {
       sessionKey,
@@ -206,22 +214,47 @@ describe("plugin", () => {
     expect(calls.slice(4)).toEqual(["POST messages"]);
   });
 
-  it("omits the reaction hook when explicitly disabled", () => {
+  it("registers the reaction hook unconditionally and skips reactions when disabled", async () => {
+    const evaluate = vi.fn();
+    mockApi.config = {
+      ...mockApi.config,
+      agents: { defaults: { decisionModel: "typesafe/jev-latest" } },
+    } as OpenClawPluginApi["config"];
     mockApi.pluginConfig = {
       messageReaction: { enabled: false },
     };
+    mockApi.runtime = {
+      agent: {
+        session: { getSessionEntryAsync: vi.fn(async () => undefined) },
+      },
+      decisions: { evaluate },
+    } as unknown as OpenClawPluginApi["runtime"];
     plugin.register(mockApi);
 
-    expect(mockApi.on).toHaveBeenCalledTimes(9);
-    expect(
-      (mockApi.on as ReturnType<typeof vi.fn>).mock.calls.filter(
-        ([name]) => name === "message_received",
-      ),
-    ).toHaveLength(1);
-    expect(mockApi.on).not.toHaveBeenCalledWith(
+    expect(mockApi.on).toHaveBeenCalledTimes(11);
+    const receivedHooks = (
+      mockApi.on as ReturnType<typeof vi.fn>
+    ).mock.calls.filter(([name]) => name === "message_received");
+    expect(receivedHooks).toHaveLength(2);
+    expect(mockApi.on).toHaveBeenCalledWith(
       "gateway_stop",
       expect.any(Function),
     );
+
+    const reactionHook = receivedHooks[0]![1] as (
+      event: unknown,
+      context: unknown,
+    ) => void;
+    reactionHook(
+      { messageId: "234567890123456789", content: "Hello!" },
+      {
+        channelId: "discord",
+        conversationId: "channel:123456789012345678",
+        sessionKey: "agent:main:discord:channel:123456789012345678",
+      },
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(evaluate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -396,20 +429,11 @@ describe("plugin", () => {
     },
   );
 
-  it("uses the plugin Jev fallback when OpenClaw has no decision model", async () => {
-    const fetchMock = vi.fn(async () =>
-      Response.json({
-        answers: { reaction: { type: "choice", choice: "none" } },
-      }),
-    );
+  it("skips reactions when OpenClaw has no decision model", async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const evaluate = vi.fn();
     mockApi.pluginConfig = {
-      decisionModel: {
-        baseUrl: "https://example.test/typesafe",
-        apiKey: "test-key",
-        model: "jev-latest",
-      },
       messageReaction: { enabled: true, emojis: ["🎉"] },
     };
     mockApi.runtime = {
@@ -435,8 +459,8 @@ describe("plugin", () => {
       },
     );
     await vi.advanceTimersByTimeAsync(5000);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(evaluate).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("uses the global decision model when the agent value is absent", async () => {
@@ -454,11 +478,6 @@ describe("plugin", () => {
       },
     } as OpenClawPluginApi["config"];
     mockApi.pluginConfig = {
-      decisionModel: {
-        baseUrl: "https://example.test/typesafe",
-        apiKey: "test-key",
-        model: "jev-latest",
-      },
       messageReaction: { enabled: true, emojis: ["🎉"] },
     };
     mockApi.runtime = {
@@ -489,12 +508,8 @@ describe("plugin", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("uses the plugin fallback when the agent is empty, even with a global model", async () => {
-    const fetchMock = vi.fn(async () =>
-      Response.json({
-        answers: { reaction: { type: "choice", choice: "none" } },
-      }),
-    );
+  it("skips reactions when the agent decisionModel is explicitly empty, even with a global model", async () => {
+    const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const evaluate = vi.fn();
     mockApi.config = {
@@ -505,11 +520,6 @@ describe("plugin", () => {
       },
     } as OpenClawPluginApi["config"];
     mockApi.pluginConfig = {
-      decisionModel: {
-        baseUrl: "https://example.test/typesafe",
-        apiKey: "test-key",
-        model: "jev-latest",
-      },
       messageReaction: { enabled: true, emojis: ["🎉"] },
     };
     mockApi.runtime = {
@@ -535,8 +545,8 @@ describe("plugin", () => {
       },
     );
     await vi.advanceTimersByTimeAsync(5000);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(evaluate).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("fails registration when agent event subscription is missing", () => {
@@ -1350,6 +1360,375 @@ describe("plugin", () => {
         await fs.rm(mainDir, { recursive: true, force: true });
         await fs.rm(workDir, { recursive: true, force: true });
       }
+    });
+  });
+
+  describe("dispose cleanup and dynamic runtime config", () => {
+    it("preserves shared timers across plugin replacement hot-reload, clears them on final dispose or shutdown, and prevents late POSTs from re-arming timers", async () => {
+      let disposeFirst: (() => void | Promise<void>) | undefined;
+      let disposeSecond: (() => void | Promise<void>) | undefined;
+      let stopFirst:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
+      let stopSecond:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
+
+      const api1 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") stopFirst = fn as typeof stopFirst;
+        }),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeFirst = cb;
+          }),
+        },
+        agent: {
+          events: {
+            // Real OpenClaw 2026.12.7 signature returns void (host-owned retirement).
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+
+      const api2 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") stopSecond = fn as typeof stopSecond;
+        }),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeSecond = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+
+      plugin.register(api1);
+      plugin.register(api2);
+
+      const session = {
+        contextKey: "discord:channel:777",
+        channelId: "777",
+        ownerSessionKey: "agent:main:discord:channel:777",
+        generation: 1,
+        toolHistory: [],
+        clearTimer: setTimeout(() => {}, 60_000),
+        maxDisplayTimer: setTimeout(() => {}, 60_000),
+      };
+      defaultStore.sessions.set(session.contextKey, session);
+
+      // Hot-reload replacement on instance 1 keeps shared timers alive while instance 2 is active.
+      await stopFirst!({ reason: "plugin replacement" });
+      await disposeFirst!();
+      expect(session.clearTimer).toBeDefined();
+      expect(session.maxDisplayTimer).toBeDefined();
+
+      // True gateway shutdown clears shared timers immediately.
+      await stopSecond!({ reason: "shutdown" });
+      await disposeSecond!();
+      expect(session.clearTimer).toBeUndefined();
+      expect(session.maxDisplayTimer).toBeUndefined();
+
+      // Serial hot-reload order (stop -> dispose -> register, with count hitting 0 in between)
+      // preserves both shared timers across the replacement handoff.
+      let serialStop:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
+      let serialDispose: (() => void | Promise<void>) | undefined;
+      const serialApi1 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") serialStop = fn as typeof serialStop;
+        }),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            serialDispose = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+      const serialApi2 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn(),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeSecond = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+
+      plugin.register(serialApi1);
+      session.clearTimer = setTimeout(() => {}, 60_000);
+      session.maxDisplayTimer = setTimeout(() => {}, 60_000);
+      await serialStop!({ reason: "plugin replacement" });
+      await serialDispose!();
+      expect(session.clearTimer).toBeDefined();
+      expect(session.maxDisplayTimer).toBeDefined();
+
+      plugin.register(serialApi2);
+      expect(session.clearTimer).toBeDefined();
+      expect(session.maxDisplayTimer).toBeDefined();
+      // Terminal disposal (without plugin replacement) clears both shared timers.
+      await disposeSecond!();
+      expect(session.clearTimer).toBeUndefined();
+      expect(session.maxDisplayTimer).toBeUndefined();
+
+      // A late POST resolving after the last instance disposes must not re-arm maxDisplayTimer.
+      let resolvePost!: (res: Response) => void;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolvePost = resolve;
+            }),
+        ),
+      );
+      const api3 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn(),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeFirst = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+      plugin.register(api3);
+      const hooks3 = (api3.on as ReturnType<typeof vi.fn>).mock.calls;
+      const received3 = hooks3
+        .filter(([name]) => name === "message_received")
+        .at(-1)![1] as (e: unknown, c: unknown) => Promise<void>;
+      const beforeTool3 = hooks3.find(
+        ([name]) => name === "before_tool_call",
+      )![1] as (e: unknown, c: unknown) => Promise<void>;
+      const ctx3 = {
+        channelId: "discord",
+        sessionKey: "agent:main:discord:channel:888",
+      };
+      await received3(
+        { messageId: "m1", metadata: { to: "channel:888" } },
+        ctx3,
+      );
+      await beforeTool3(
+        { toolCallId: "t1", toolName: "read", params: {} },
+        ctx3,
+      );
+      await disposeFirst!();
+      resolvePost(
+        new Response(JSON.stringify({ id: "card-late" }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await defaultStore.sessions.get("discord:channel:888")?.pendingOp;
+      expect(
+        defaultStore.sessions.get("discord:channel:888")?.maxDisplayTimer,
+      ).toBeUndefined();
+    });
+
+    it("dynamically reflects live plugin config toggles and defaults without reload", async () => {
+      vi.useFakeTimers();
+      let liveConfig: Record<string, unknown> = {
+        channels: { discord: { token: "tok" } },
+        agents: { defaults: { decisionModel: "typesafe/jev-latest" } },
+        plugins: {
+          entries: {
+            "discord-activity": {
+              config: { messageReaction: { enabled: false } },
+            },
+          },
+        },
+      };
+      const evaluate = vi.fn(async () => ({
+        status: "ok" as const,
+        result: {
+          answers: {
+            reaction: { type: "choice" as const, choice: "none" },
+          },
+        },
+      }));
+      const complete = vi.fn(async () => ({
+        text: "🔧 Updated `alpha`.",
+      }));
+      mockApi.pluginConfig = { messageReaction: { enabled: false } };
+      mockApi.runtime = {
+        config: { current: () => liveConfig },
+        agent: {
+          session: { getSessionEntryAsync: vi.fn(async () => undefined) },
+        },
+        decisions: { evaluate },
+        llm: { complete },
+      } as unknown as OpenClawPluginApi["runtime"];
+
+      plugin.register(mockApi);
+      const calls = (mockApi.on as ReturnType<typeof vi.fn>).mock.calls;
+      const reactionHook = calls.find(
+        ([name]) => name === "message_received",
+      )![1] as (event: unknown, ctx: unknown) => void;
+      const learnedHook = calls.find(
+        ([name, , opts]) =>
+          name === "message_sending" && opts?.timeoutMs === 60_000,
+      )![1] as (event: unknown, ctx: unknown) => Promise<unknown>;
+
+      const ctx = {
+        channelId: "discord",
+        conversationId: "channel:123456789012345678",
+        sessionKey: "agent:main:discord:channel:123456789012345678",
+      };
+
+      // Initially disabled -> skipped.
+      reactionHook({ messageId: "234567890123456781", content: "Hi" }, ctx);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(evaluate).not.toHaveBeenCalled();
+
+      // Enable dynamically with custom emojis & promptAppend.
+      liveConfig = {
+        ...liveConfig,
+        plugins: {
+          entries: {
+            "discord-activity": {
+              config: {
+                messageReaction: {
+                  enabled: true,
+                  emojis: ["🚀"],
+                  promptAppend: "Dynamic reaction hint.",
+                },
+                skillLearnedNotice: {
+                  thinking: "off",
+                  promptAppend: "Dynamic notice hint.",
+                },
+              },
+            },
+          },
+        },
+      };
+      reactionHook(
+        { messageId: "234567890123456782", content: "Launch!" },
+        ctx,
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(evaluate).toHaveBeenCalledTimes(1));
+      expect(
+        evaluate.mock.calls[0]![0].questions.reaction.instructions,
+      ).toContain("Dynamic reaction hint.");
+      expect(evaluate.mock.calls[0]![0].questions.reaction.criteria).toEqual(
+        expect.objectContaining({ emoji_0: "🚀" }),
+      );
+
+      // Learned notice picks up dynamic thinking: "off" (sends temperature: 0.2) and promptAppend.
+      await learnedHook(
+        {
+          to: "channel:123",
+          content:
+            '💾 Learned: updated `alpha` (tweak). Say "undo" to revert this skill change.',
+        },
+        ctx,
+      );
+      expect(complete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reasoning: "off",
+          temperature: 0.2,
+          systemPrompt: expect.stringContaining("Dynamic notice hint."),
+        }),
+      );
+
+      // Omitting the entire `plugins` section in an authoritative live snapshot resets to defaults
+      // rather than reviving startup settings.
+      liveConfig = {
+        channels: { discord: { token: "tok-v1" } },
+        agents: { defaults: { decisionModel: "typesafe/jev-latest" } },
+      };
+      complete.mockClear();
+      await learnedHook(
+        {
+          to: "channel:123",
+          content:
+            '💾 Learned: updated `alpha` (tweak). Say "undo" to revert this skill change.',
+        },
+        ctx,
+      );
+      expect(complete).toHaveBeenCalledWith(
+        expect.objectContaining({ reasoning: "medium" }),
+      );
+      expect(complete.mock.calls[0]![0]).not.toHaveProperty("temperature");
+      expect(complete.mock.calls[0]![0].systemPrompt).not.toContain(
+        "Dynamic notice hint.",
+      );
+
+      // Idle expiry DELETE resolves the rotated live credential rather than the earlier POST's token.
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ id: "card-idle" }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const activityReceivedHook = calls
+        .filter(([name]) => name === "message_received")
+        .at(-1)![1] as (event: unknown, ctx: unknown) => Promise<void>;
+      const beforeToolHook = calls.find(
+        ([name]) => name === "before_tool_call",
+      )![1] as (event: unknown, ctx: unknown) => Promise<void>;
+      liveConfig = {
+        channels: { discord: { token: "tok-v1" } },
+        plugins: {
+          entries: {
+            "discord-activity": { config: { maxDisplaySeconds: 5 } },
+          },
+        },
+      };
+      await activityReceivedHook(
+        { messageId: "m-idle", metadata: { to: "channel:123456789012345678" } },
+        ctx,
+      );
+      await beforeToolHook(
+        { toolCallId: "t-idle", toolName: "read", params: {} },
+        ctx,
+      );
+      await defaultStore.sessions.get("discord:channel:123456789012345678")
+        ?.pendingOp;
+      expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual(
+        expect.objectContaining({ Authorization: "Bot tok-v1" }),
+      );
+
+      // Rotate credential before idle expiry fires.
+      liveConfig = {
+        channels: { discord: { token: "tok-v2-rotated" } },
+        plugins: {
+          entries: {
+            "discord-activity": { config: { maxDisplaySeconds: 5 } },
+          },
+        },
+      };
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("DELETE");
+      expect(fetchMock.mock.calls[1]?.[1]?.headers).toEqual(
+        expect.objectContaining({ Authorization: "Bot tok-v2-rotated" }),
+      );
     });
   });
 });

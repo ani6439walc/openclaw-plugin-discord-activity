@@ -1,4 +1,4 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import { MAX_RETRIES, RETRY_FALLBACK_MS } from "./constants.js";
 
 export function sleep(ms: number, signal?: AbortSignal) {
@@ -19,6 +19,7 @@ export function sleep(ms: number, signal?: AbortSignal) {
   });
 }
 
+const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_DM_CHANNEL_CACHE_ENTRIES = 1024;
 const SNOWFLAKE = /^\d{17,20}$/;
 const dmChannelCache = new Map<string, string>();
@@ -48,9 +49,10 @@ export async function resolveDmChannel(
       signal,
     },
     "resolveDmChannel",
+    { readBody: "always" },
   );
 
-  const data: unknown = await res.json().catch(() => ({}));
+  const data: unknown = parseJsonBody(res.bodyText) ?? {};
   if (
     res.ok &&
     data &&
@@ -68,50 +70,134 @@ export async function resolveDmChannel(
   return undefined;
 }
 
-export async function getRetryDelayMs(res: Response): Promise<number> {
-  const headerVal = Number(res.headers.get("retry-after"));
+function parseJsonBody(bodyText: string | undefined): unknown {
+  if (!bodyText) return undefined;
+  try {
+    return JSON.parse(bodyText) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function raceAttemptAbort<T>(
+  operation: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason ?? new DOMException("aborted", "AbortError"),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    operation.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function getRetryDelayMs(headers: Headers, bodyText?: string): number {
+  const headerVal = Number(headers.get("retry-after"));
   if (Number.isFinite(headerVal) && headerVal > 0) {
     return Math.ceil(headerVal * 1000);
   }
 
-  try {
-    const body = (await res.clone().json()) as { retry_after?: unknown };
-    const bodyVal = Number(body.retry_after);
-    if (Number.isFinite(bodyVal) && bodyVal > 0) {
-      return Math.ceil(bodyVal * 1000);
-    }
-  } catch {
-    /* intentionally empty: fall through to default delay */
+  const body = parseJsonBody(bodyText) as { retry_after?: unknown } | undefined;
+  const bodyVal = Number(body?.retry_after);
+  if (Number.isFinite(bodyVal) && bodyVal > 0) {
+    return Math.ceil(bodyVal * 1000);
   }
 
   return RETRY_FALLBACK_MS;
 }
 
-export async function discordApiRequest(
+type DiscordApiResponse = {
+  ok: boolean;
+  status: number;
+  headers: Headers;
+  bodyText?: string;
+};
+
+async function discordApiRequest(
   url: string,
   init: RequestInit,
   operation: string,
-): Promise<Response> {
+  options?: { readBody?: "always" | "on-error" | "never" },
+): Promise<DiscordApiResponse> {
+  const readBody = options?.readBody ?? "never";
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     if (init.signal?.aborted) {
       throw new DOMException("aborted", "AbortError");
     }
     try {
-      const res = await fetch(url, init);
+      const attemptController = new AbortController();
+      const attemptTimeout = setTimeout(() => {
+        attemptController.abort(
+          new DOMException(
+            `${operation} timed out after ${REQUEST_TIMEOUT_MS}ms`,
+            "TimeoutError",
+          ),
+        );
+      }, REQUEST_TIMEOUT_MS);
+      const attemptSignal = init.signal
+        ? AbortSignal.any([init.signal, attemptController.signal])
+        : attemptController.signal;
+      let res: Response;
+      let bodyText: string | undefined;
+      try {
+        res = await fetch(url, { ...init, signal: attemptSignal });
+        const hasValidRetryAfterHeader =
+          res.status === 429 &&
+          Number.isFinite(Number(res.headers.get("retry-after"))) &&
+          Number(res.headers.get("retry-after")) > 0;
+        const shouldReadBody =
+          res.status === 429
+            ? !hasValidRetryAfterHeader
+            : readBody === "always" || (readBody === "on-error" && !res.ok);
+        if (shouldReadBody) {
+          try {
+            bodyText = await raceAttemptAbort(res.text(), attemptSignal);
+          } catch (bodyErr) {
+            if (attemptSignal.aborted) throw bodyErr;
+          }
+        } else {
+          void res.body?.cancel?.().catch(() => {});
+        }
+      } finally {
+        clearTimeout(attemptTimeout);
+      }
+
+      const apiResponse: DiscordApiResponse = {
+        ok: res.ok,
+        status: res.status,
+        headers: res.headers,
+        bodyText,
+      };
 
       if (res.ok) {
-        return res;
+        return apiResponse;
       }
 
       if (res.status === 429) {
-        const delayMs = await getRetryDelayMs(res);
+        const delayMs = getRetryDelayMs(res.headers, bodyText);
         logger.warn(`${operation} hit rate limit.`, {
           status: res.status,
           retryInMs: delayMs,
           attempt,
         });
         if (attempt === MAX_RETRIES) {
-          return res;
+          return apiResponse;
         }
         await sleep(delayMs, init.signal ?? undefined);
         continue;
@@ -119,7 +205,7 @@ export async function discordApiRequest(
 
       if (res.status >= 500) {
         if (attempt === MAX_RETRIES) {
-          return res;
+          return apiResponse;
         }
         const backoffMs = RETRY_FALLBACK_MS * Math.pow(2, attempt);
         logger.warn(`${operation} server error, retrying.`, {
@@ -131,7 +217,7 @@ export async function discordApiRequest(
         continue;
       }
 
-      return res;
+      return apiResponse;
     } catch (err) {
       if (init.signal?.aborted) throw err;
       if (attempt === MAX_RETRIES) {
@@ -212,6 +298,7 @@ export async function removeAckReactionWithResult(
         messageUrl,
         { method: "GET", headers, signal },
         "readAckReaction",
+        { readBody: "always" },
       );
       if (!message.ok)
         return {
@@ -222,7 +309,7 @@ export async function removeAckReactionWithResult(
           reason: `http-${message.status}`,
           status: message.status,
         };
-      if (hasOwnReaction(await message.json(), identifier)) {
+      if (hasOwnReaction(parseJsonBody(message.bodyText), identifier)) {
         const res = await discordApiRequest(
           `${messageUrl}/reactions/${encodeURIComponent(identifier)}/@me`,
           { method: "DELETE", headers, signal },
@@ -318,8 +405,9 @@ export async function sendMessageWithResult(
         body: JSON.stringify(body),
       },
       "sendMessage",
+      { readBody: "always" },
     );
-    const data = (await res.json().catch(() => ({}))) as { id?: unknown };
+    const data = (parseJsonBody(res.bodyText) ?? {}) as { id?: unknown };
     if (!res.ok) {
       logger.warn("sendMessage failed.", {
         status: res.status,
@@ -377,9 +465,10 @@ export async function editMessageWithResult(
         body: JSON.stringify({ content }),
       },
       "editMessage",
+      { readBody: "on-error" },
     );
     if (!res.ok) {
-      const data: unknown = await res.json().catch(() => undefined);
+      const data: unknown = parseJsonBody(res.bodyText);
       // Some proxies omit the Discord body. An explicit Unknown Channel (10003)
       // is a routing failure and cannot be repaired by posting another card.
       if (
