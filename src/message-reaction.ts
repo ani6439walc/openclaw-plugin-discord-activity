@@ -1,4 +1,4 @@
-import { logger, type OpenClawPluginApi } from "../api.js";
+import { logger, type OpenClawPluginApi } from "./api.js";
 import type { PluginConfig } from "./config.js";
 import {
   normalizeReactionIdentifier,
@@ -64,18 +64,16 @@ export type ReactionDecisionBatch = {
 };
 
 export type MessageReactionOperationResolvers = {
+  messageReaction?: PluginConfig["messageReaction"];
   resolveDecisionModel: (agentId: string) => unknown;
   resolveGlobalDecisionModel: () => unknown;
-  evaluateFallback?: (
-    batch: ReactionDecisionBatch,
-    signal: AbortSignal,
-  ) => Promise<string | undefined>;
   getToken: (accountId?: string) => string;
   resolveAckReaction: (agentId: string, accountId?: string) => string;
 };
 
 type MessageReactionBaseDeps = {
-  config: PluginConfig["messageReaction"];
+  config:
+    PluginConfig["messageReaction"] | (() => PluginConfig["messageReaction"]);
   getSessionEntry: (
     agentId: string,
     sessionKey: string,
@@ -126,8 +124,9 @@ type ReactionMessage = {
   messageId: string;
   text: string;
   candidates: ReactionEmoji[];
+  instructions: string;
   controller: AbortController;
-  decisionRoute: "agent" | "global" | "fallback";
+  decisionRoute: "agent" | "global";
   delayMs: number;
   resolvers: MessageReactionOperationResolvers;
 };
@@ -170,11 +169,30 @@ function createChoiceCriteria(candidates: readonly ReactionEmoji[]) {
 }
 
 export function createMessageReactionHandler(deps: MessageReactionDeps) {
-  const pool = resolveReactionEmojiPool(deps.config);
-  const promptAppend = deps.config.promptAppend?.trim();
-  const instructions = promptAppend
-    ? `${BASE_REACTION_INSTRUCTIONS}\n\n${promptAppend}`
-    : BASE_REACTION_INSTRUCTIONS;
+  const configSource = deps.config;
+  const getConfig: () => PluginConfig["messageReaction"] =
+    typeof configSource === "function" ? configSource : () => configSource;
+  let cachedConfigRef: PluginConfig["messageReaction"] | undefined;
+  let cachedPool: readonly ReactionEmoji[] = [];
+  let cachedInstructions = BASE_REACTION_INSTRUCTIONS;
+
+  function getReactionSettings(override?: PluginConfig["messageReaction"]) {
+    const current = override ?? getConfig();
+    if (current !== cachedConfigRef) {
+      cachedConfigRef = current;
+      cachedPool = resolveReactionEmojiPool(current);
+      const promptAppend = current.promptAppend?.trim();
+      cachedInstructions = promptAppend
+        ? `${BASE_REACTION_INSTRUCTIONS}\n\n${promptAppend}`
+        : BASE_REACTION_INSTRUCTIONS;
+    }
+    return {
+      enabled: current.enabled,
+      pool: cachedPool,
+      instructions: cachedInstructions,
+    };
+  }
+
   const seen = new Map<string, number>();
   const controllers = new Set<AbortController>();
   const inFlight = new Set<Promise<void>>();
@@ -223,7 +241,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
     };
     const token = params.resolvers.getToken(params.accountId);
     if (!token || signal.aborted) {
-      logger.info("message reaction skipped.", {
+      logger.debug("message reaction skipped.", {
         ...logContext,
         reason: signal.aborted ? "aborted" : "missing-token",
       });
@@ -245,9 +263,9 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       });
       if (signal.aborted) return;
     }
-    logger.info("message reaction recap loaded.", {
+    logger.debug("message reaction recap loaded.", {
       ...logContext,
-      previousRecap,
+      recapChars: previousRecap.length,
     });
 
     let selected: string | undefined;
@@ -260,42 +278,35 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
         questions: {
           reaction: {
             type: "choice",
-            instructions,
+            instructions: params.instructions,
             criteria: createChoiceCriteria(params.candidates),
           },
         },
       };
-      logger.info("message reaction decision started.", {
+      logger.debug("message reaction decision started.", {
         ...logContext,
         candidateCount: params.candidates.length,
       });
-      if (params.decisionRoute === "fallback") {
-        selected = await raceAbort(
-          params.resolvers.evaluateFallback!(batch, signal),
+      const outcome = await raceAbort(
+        deps.evaluate(batch, {
+          ...(params.decisionRoute === "agent"
+            ? { agentId: params.agentId }
+            : {}),
+          purpose: "discord-activity.message-reaction",
+          rubricVersion: "1",
+          timeoutMs: DECISION_DEADLINE_MS,
           signal,
-        );
+        }),
+        signal,
+      );
+      if (outcome.status === "ok") {
+        const answer = outcome.result.answers.reaction;
+        if (answer?.type === "choice") selected = answer.choice;
       } else {
-        const outcome = await raceAbort(
-          deps.evaluate(batch, {
-            ...(params.decisionRoute === "agent"
-              ? { agentId: params.agentId }
-              : {}),
-            purpose: "discord-activity.message-reaction",
-            rubricVersion: "1",
-            timeoutMs: DECISION_DEADLINE_MS,
-            signal,
-          }),
-          signal,
-        );
-        if (outcome.status === "ok") {
-          const answer = outcome.result.answers.reaction;
-          if (answer?.type === "choice") selected = answer.choice;
-        } else {
-          logger.warn("message reaction decision unavailable.", {
-            ...logContext,
-            reason: outcome.reason,
-          });
-        }
+        logger.warn("message reaction decision unavailable.", {
+          ...logContext,
+          reason: outcome.reason,
+        });
       }
     } catch (error) {
       logger.warn("message reaction decision failed.", {
@@ -309,7 +320,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       (_, index) => selected === `emoji_${index}`,
     );
     const emoji = params.candidates[selectedIndex]?.emoji;
-    logger.info("message reaction choice.", {
+    logger.debug("message reaction choice.", {
       ...logContext,
       selected: selected ?? null,
       emoji: emoji ?? null,
@@ -334,7 +345,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       }
     }
     if (!channelId || !SNOWFLAKE.test(channelId) || signal.aborted) {
-      logger.info("message reaction skipped.", {
+      logger.debug("message reaction skipped.", {
         ...logContext,
         reason: signal.aborted ? "aborted" : "invalid-resolved-channel",
       });
@@ -344,7 +355,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       deps.addReaction(channelId, params.messageId, emoji, token, signal),
       signal,
     );
-    logger.info("message reaction Discord result.", {
+    logger.debug("message reaction Discord result.", {
       ...logContext,
       channelId,
       outcome: result.outcome,
@@ -375,7 +386,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
         ),
         signal,
       );
-      logger.info("message reaction ACK cleanup result.", {
+      logger.debug("message reaction ACK cleanup result.", {
         ...logContext,
         channelId,
         ackReaction,
@@ -396,14 +407,13 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
   ): void {
     if (!isDiscordContext(ctx)) return;
     const skip = (reason: string, details?: Record<string, unknown>) =>
-      logger.info("message reaction skipped.", {
+      logger.debug("message reaction skipped.", {
         messageId: event.messageId ?? ctx.messageId,
         sessionKey: ctx.sessionKey,
         reason,
         ...details,
       });
     if (stopped) return skip("stopped");
-    if (pool.length === 0) return skip("empty-emoji-pool");
     if (active >= MAX_CONCURRENT) return skip("overloaded");
     if (isInternalSessionKey(ctx.sessionKey)) return skip("internal-session");
     const contextKey = getDiscordContextKey(ctx.sessionKey);
@@ -430,6 +440,11 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       return;
     }
     const resolvers = deps.prepareOperation ? deps.prepareOperation() : deps;
+    const { enabled, pool, instructions } = getReactionSettings(
+      resolvers.messageReaction,
+    );
+    if (!enabled) return;
+    if (pool.length === 0) return skip("empty-emoji-pool");
     const agentModel = resolvers.resolveDecisionModel(agentId);
     const hasAgentSetting = typeof agentModel === "string";
     const globalModel = hasAgentSetting
@@ -440,9 +455,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
         ? "agent"
         : typeof globalModel === "string" && globalModel.trim()
           ? "global"
-          : resolvers.evaluateFallback
-            ? "fallback"
-            : undefined;
+          : undefined;
     if (!decisionRoute) return skip("missing-decision-model");
     const key = `${ctx.accountId ?? "default"}:${contextKey}:${messageId}`;
     if (!remember(key, Date.now())) return skip("duplicate");
@@ -478,6 +491,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
         messageId,
         text: messageText,
         candidates,
+        instructions,
         controller,
         decisionRoute,
         delayMs,
@@ -506,7 +520,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       return;
     }
 
-    logger.info("message reaction accepted.", {
+    logger.debug("message reaction accepted.", {
       messageId,
       sessionKey,
       channelId,

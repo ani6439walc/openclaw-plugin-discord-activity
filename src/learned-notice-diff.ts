@@ -13,14 +13,14 @@ import path from "node:path";
  * written close together, because one review writes its edits within seconds of each other.
  */
 
-export const WORKSHOP_SKILLS_DIR = "workshop-skills";
-export const WORKSHOP_ARCHIVE_DIR = ".archive";
+const WORKSHOP_SKILLS_DIR = "workshop-skills";
+const WORKSHOP_ARCHIVE_DIR = ".archive";
 
 const VERSION_ID_PATTERN =
   /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z-(create|patch|write_file|remove_file|archive|restore)$/;
 
-export const DEFAULT_BASELINE_GAP_MS = 10 * 60_000;
-export const DEFAULT_BASELINE_MAX_AGE_MS = 60 * 60_000;
+const DEFAULT_BASELINE_GAP_MS = 10 * 60_000;
+const DEFAULT_BASELINE_MAX_AGE_MS = 60 * 60_000;
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_DIFF_CELLS = 1_000_000;
 const CONTEXT_LINES = 2;
@@ -104,7 +104,7 @@ function isInside(root: string, target: string): boolean {
  * that is itself a real directory, not a link. Everything else is resolved beneath it and never
  * re-canonicalized, so a link swapped in later cannot become a new boundary.
  */
-export async function resolveWorkshopAnchor(
+async function resolveWorkshopAnchor(
   agentDir: string,
 ): Promise<string | undefined> {
   let agentReal: string;
@@ -122,7 +122,7 @@ export async function resolveWorkshopAnchor(
  * is not a real directory. `anchor` must already be a validated real path. Returns undefined
  * when a component does not exist.
  */
-export async function resolveContainedDir(
+async function resolveContainedDir(
   anchor: string,
   segments: readonly string[],
 ): Promise<string | undefined> {

@@ -1,17 +1,27 @@
 import type { PluginConfig } from "./config.js";
-import { DEFAULT_REACTION_EMOJIS } from "./default-reaction-emojis.js";
+import { getDefaultReactionEmojis } from "./default-reaction-emojis.js";
 
 export type ReactionEmoji = { emoji: string; meaning?: string };
+
+let cachedDefaultPool: ReactionEmoji[] | undefined;
 
 export function resolveReactionEmojiPool(
   config: PluginConfig["messageReaction"],
 ): ReactionEmoji[] {
   if (!config?.enabled) return [];
 
-  const configured = config.emojis ?? DEFAULT_REACTION_EMOJIS;
+  if (config.emojis === undefined) {
+    if (!cachedDefaultPool) {
+      cachedDefaultPool = getDefaultReactionEmojis().map((emoji) => ({
+        emoji,
+      }));
+    }
+    return cachedDefaultPool;
+  }
+
   const seen = new Set<string>();
   const pool: ReactionEmoji[] = [];
-  for (const item of configured) {
+  for (const item of config.emojis) {
     const candidate = typeof item === "string" ? { emoji: item } : item;
     if (seen.has(candidate.emoji)) continue;
     seen.add(candidate.emoji);

@@ -6,7 +6,7 @@ import {
   LOG_PREFIX,
   setApiLogger,
   resetApiLogger,
-} from "../api.js";
+} from "./api.js";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
 
 type PackageMetadata = {

@@ -1,4 +1,4 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import { MAX_RETRIES, RETRY_FALLBACK_MS } from "./constants.js";
 
 export function sleep(ms: number, signal?: AbortSignal) {
@@ -19,6 +19,7 @@ export function sleep(ms: number, signal?: AbortSignal) {
   });
 }
 
+const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_DM_CHANNEL_CACHE_ENTRIES = 1024;
 const SNOWFLAKE = /^\d{17,20}$/;
 const dmChannelCache = new Map<string, string>();
@@ -68,7 +69,7 @@ export async function resolveDmChannel(
   return undefined;
 }
 
-export async function getRetryDelayMs(res: Response): Promise<number> {
+async function getRetryDelayMs(res: Response): Promise<number> {
   const headerVal = Number(res.headers.get("retry-after"));
   if (Number.isFinite(headerVal) && headerVal > 0) {
     return Math.ceil(headerVal * 1000);
@@ -87,7 +88,7 @@ export async function getRetryDelayMs(res: Response): Promise<number> {
   return RETRY_FALLBACK_MS;
 }
 
-export async function discordApiRequest(
+async function discordApiRequest(
   url: string,
   init: RequestInit,
   operation: string,
@@ -97,7 +98,24 @@ export async function discordApiRequest(
       throw new DOMException("aborted", "AbortError");
     }
     try {
-      const res = await fetch(url, init);
+      const attemptController = new AbortController();
+      const attemptTimeout = setTimeout(() => {
+        attemptController.abort(
+          new DOMException(
+            `${operation} timed out after ${REQUEST_TIMEOUT_MS}ms`,
+            "TimeoutError",
+          ),
+        );
+      }, REQUEST_TIMEOUT_MS);
+      const attemptSignal = init.signal
+        ? AbortSignal.any([init.signal, attemptController.signal])
+        : attemptController.signal;
+      let res: Response;
+      try {
+        res = await fetch(url, { ...init, signal: attemptSignal });
+      } finally {
+        clearTimeout(attemptTimeout);
+      }
 
       if (res.ok) {
         return res;

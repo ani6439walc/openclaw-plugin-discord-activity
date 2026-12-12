@@ -10,7 +10,7 @@
  * https://tw.piliapp.com/emoji/list/objects/
  * https://tw.piliapp.com/emoji/list/symbols/
  */
-export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
+const RAW_DEFAULT_REACTION_EMOJI_CATEGORIES = {
   smileysPeople: [
     "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 🫠 😉 😊 😇 🥰 😍",
     "🤩 😘 😗 ☺️ 😚 😙 🥲 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢",
@@ -32,9 +32,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "👩‍🍼 🧑‍🩰 💃 🕺 🛀 🛌 🧑‍🤝‍🧑 👭 👫 👬 💏 👩‍❤️‍💋‍👨 👨‍❤️‍💋‍👨 👩‍❤️‍💋‍👩 💑 👩‍❤️‍👨",
     "👨‍❤️‍👨 👩‍❤️‍👩 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️‍🔥 ❤️‍🩹 ❤️",
     "🩷 🧡 💛 💚 💙 🩵 💜 🤎 🖤 🩶 🤍",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   animalsNature: [
     "🐵 🐒 🦍 🦧 🐶 🐕 🦮 🐕‍🦺 🐩 🐺 🦊 🦝 🐱 🐈 🐈‍⬛ 🦁",
     "🐯 🐅 🐆 🐴 🫎 🫏 🐎 🦄 🦓 🦌 🦬 🐮 🐂 🐃 🐄 🐷",
@@ -46,9 +44,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "🐛 🐜 🐝 🪲 🐞 🦗 🪳 🕷️ 🕸️ 🦂 🦟 🪰 🪱 🦠 💐 🌸",
     "💮 🪷 🏵️ 🌹 🥀 🌺 🌻 🌼 🌷 🪻 🌱 🪴 🌲 🌳 🌴 🌵",
     "🌾 🌿 ☘️ 🍀 🍁 🍂 🍃 🪹 🪺 🍄 🪾",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   foodDrink: [
     "🍇 🍈 🍉 🍊 🍋 🍋‍🟩 🍌 🍍 🥭 🍎 🍏 🍐 🍑 🍒 🍓 🫐",
     "🥝 🍅 🫒 🥥 🥑 🍆 🥔 🥕 🌽 🌶️ 🫑 🥒 🥬 🥦 🧄 🧅",
@@ -59,9 +55,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "🍧 🍨 🍩 🍪 🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕",
     "🫖 🍵 🍶 🍾 🍷 🍸 🍹 🍺 🍻 🥂 🥃 🫗 🥤 🧋 🧃 🧉",
     "🧊 🥢 🍽️ 🍴 🥄 🔪 🫙 🏺",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   activities: [
     "🎃 🎄 🎆 🎇 🧨 ✨ 🎈 🎉 🎊 🎋 🎍 🎎 🎏 🎐 🎑 🧧",
     "🎀 🎁 🎗️ 🎟️ 🎫 🎖️ 🏆 🏅 🥇 🥈 🥉 ⚽ ⚾ 🥎 🏀 🏐",
@@ -82,9 +76,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "🏄‍♀️ 🚣 🚣‍♂️ 🚣‍♀️ 🏊 🏊‍♂️ 🏊‍♀️ ⛹️ ⛹️‍♂️ ⛹️‍♀️ 🏋️ 🏋️‍♂️ 🏋️‍♀️ 🚴 🚴‍♂️ 🚴‍♀️",
     "🚵 🚵‍♂️ 🚵‍♀️ 🤸 🤸‍♂️ 🤸‍♀️ 🤼 🤼‍♂️ 🤼‍♀️ 🤽 🤽‍♂️ 🤽‍♀️ 🤾 🤾‍♂️ 🤾‍♀️ 🤹",
     "🤹‍♂️ 🤹‍♀️ 🧘 🧘‍♂️ 🧘‍♀️",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   travelPlaces: [
     "🌍 🌎 🌏 🌐 🗺️ 🗾 🧭 🏔️ ⛰️ 🛘 🌋 🗻 🏕️ 🏖️ 🏜️ 🏝️",
     "🏞️ 🏟️ 🏛️ 🏗️ 🧱 🪨 🪵 🛖 🏘️ 🏚️ 🏠 🏡 🏢 🏣 🏤 🏥",
@@ -100,9 +92,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "🌕 🌖 🌗 🌘 🌙 🌚 🌛 🌜 🌡️ ☀️ 🌝 🌞 🪐 ⭐ 🌟 🌠",
     "🌌 ☁️ ⛅ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️ 🌨️ 🌩️ 🌪️ 🌫️ 🌬️ 🌀 🌈 🌂",
     "☂️ ☔ ⛱️ ⚡ ❄️ ☃️ ⛄ ☄️ 🔥 💧 🌊",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   objects: [
     "👓 🕶️ 🥽 🥼 🦺 👔 👕 👖 🧣 🧤 🧥 🧦 👗 👘 🥻 🩱",
     "🩲 🩳 👙 👚 🪭 👛 👜 👝 🛍️ 🎒 🩴 👞 👟 🥾 🥿 👠",
@@ -121,9 +111,7 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "📡 💉 🩸 💊 🩹 🩼 🩺 🩻 🚪 🛗 🪞 🪟 🛏️ 🛋️ 🪑 🚽",
     "🪠 🚿 🛁 🪤 🪒 🧴 🧷 🧹 🧺 🧻 🪣 🧼 🫧 🪥 🧽 🧯",
     "🛒 🚬 ⚰️ 🪦 ⚱️ 🧿 🪬 🗿 🪧 🪪",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
   symbols: [
     "🏧 🚮 🚰 ♿ 🚹 🚺 🚻 🚼 🚾 🛂 🛃 🛄 🛅 🗣️ 👤 👥",
     "🫂 👣 🫆 ⚠️ 🚸 ⛔ 🚫 🚳 🚭 🚯 🚱 🚷 📵 🔞 ☢️ ☣️",
@@ -142,11 +130,52 @@ export const DEFAULT_REACTION_EMOJI_CATEGORIES = {
     "🔺 🔻 💠 🔘 🔳 🔲 💬 👁️‍🗨️ 🗨️ 🗯️ 💭 👨‍👩‍👦 👨‍👩‍👧 👨‍👩‍👧‍👦 👨‍👩‍👦‍👦 👨‍👩‍👧‍👧",
     "👨‍👨‍👦 👨‍👨‍👧 👨‍👨‍👧‍👦 👨‍👨‍👦‍👦 👨‍👨‍👧‍👧 👩‍👩‍👦 👩‍👩‍👧 👩‍👩‍👧‍👦 👩‍👩‍👦‍👦 👩‍👩‍👧‍👧 👨‍👦 👨‍👦‍👦 👨‍👧 👨‍👧‍👦 👨‍👧‍👧 👩‍👦",
     "👩‍👦‍👦 👩‍👧 👩‍👧‍👦 👩‍👧‍👧 👪 🧑‍🧑‍🧒 🧑‍🧑‍🧒‍🧒 🧑‍🧒 🧑‍🧒‍🧒",
-  ]
-    .join(" ")
-    .split(" "),
+  ],
 } as const;
 
-export const DEFAULT_REACTION_EMOJIS = [
-  ...new Set(Object.values(DEFAULT_REACTION_EMOJI_CATEGORIES).flat()),
-];
+export type DefaultReactionEmojiCategory =
+  keyof typeof RAW_DEFAULT_REACTION_EMOJI_CATEGORIES;
+
+let cachedCategories:
+  Readonly<Record<DefaultReactionEmojiCategory, readonly string[]>> | undefined;
+let cachedEmojis: readonly string[] | undefined;
+
+export function getDefaultReactionEmojiCategories(): Readonly<
+  Record<DefaultReactionEmojiCategory, readonly string[]>
+> {
+  if (!cachedCategories) {
+    cachedCategories = {
+      smileysPeople: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.smileysPeople
+        .join(" ")
+        .split(" "),
+      animalsNature: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.animalsNature
+        .join(" ")
+        .split(" "),
+      foodDrink: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.foodDrink
+        .join(" ")
+        .split(" "),
+      activities: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.activities
+        .join(" ")
+        .split(" "),
+      travelPlaces: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.travelPlaces
+        .join(" ")
+        .split(" "),
+      objects: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.objects
+        .join(" ")
+        .split(" "),
+      symbols: RAW_DEFAULT_REACTION_EMOJI_CATEGORIES.symbols
+        .join(" ")
+        .split(" "),
+    };
+  }
+  return cachedCategories;
+}
+
+export function getDefaultReactionEmojis(): readonly string[] {
+  if (!cachedEmojis) {
+    cachedEmojis = [
+      ...new Set(Object.values(getDefaultReactionEmojiCategories()).flat()),
+    ];
+  }
+  return cachedEmojis;
+}

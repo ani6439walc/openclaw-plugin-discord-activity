@@ -19,14 +19,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 function createBoundedHistory() {
   return [
     createToolEntry({
-      toolCallId: "hindsight-memory:result",
-      toolName: "hindsight-memory:result",
-      params: { text: `memory-${"m".repeat(800)}` },
+      toolCallId: "hindsight-memory:recall:1",
+      toolName: "hindsight-memory",
+      params: { result: `memory-${"m".repeat(800)}` },
     }),
     createToolEntry({
-      toolCallId: "skill-harness:result",
-      toolName: "skill-harness:result",
-      params: { text: `hint-${"h".repeat(800)}` },
+      toolCallId: "skill-harness",
+      toolName: "skill-harness",
+      params: { result: `hint-${"h".repeat(800)}` },
     }),
     createToolEntry({
       toolCallId: "normal",

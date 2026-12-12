@@ -6,9 +6,8 @@
  * Only a whole notice matches; any other text, including a reply that quotes the prefix, is left alone.
  */
 
-export const LEARNED_NOTICE_PREFIX = "💾 Learned: ";
-export const LEARNED_NOTICE_SUFFIX =
-  '. Say "undo" to revert this skill change.';
+const LEARNED_NOTICE_PREFIX = "💾 Learned: ";
+const LEARNED_NOTICE_SUFFIX = '. Say "undo" to revert this skill change.';
 
 export type LearnedVerb = "created" | "updated" | "archived" | "restored";
 

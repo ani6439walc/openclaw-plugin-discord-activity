@@ -10,4 +10,3 @@ export const DEFAULT_MAX_DISPLAY_SECONDS = 3 * 60;
 export const DELETE_RECOVERY_DELAY_MS = 5_000;
 
 export const STATUS_MAX_ENTRIES = 6;
-export const STATUS_MAX_SUBAGENT_ENTRIES = 3;

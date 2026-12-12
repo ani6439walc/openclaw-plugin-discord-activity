@@ -1,9 +1,11 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import { CodeModeActivities, codeModeDisplay } from "./code-mode-activity.js";
+import type { PluginConfig } from "./config.js";
 import type {
   SessionEntry,
   ToolEntry,
   HookDeps,
+  HookSnapshot,
   MessageReceivedEvent,
   MessageContext,
   BeforeToolCallEvent,
@@ -17,7 +19,11 @@ import type {
   BeforeCompactionEvent,
   AfterCompactionEvent,
 } from "./types.js";
-import { clearMaxDisplayTimer, clearSessionTimer } from "./helpers.js";
+import {
+  clearAllSessionTimers,
+  clearMaxDisplayTimer,
+  clearSessionTimer,
+} from "./helpers.js";
 import {
   getDiscordContextKey,
   isDiscordContext,
@@ -56,6 +62,8 @@ import {
   mergeStatusDisplayStates,
   renderStatusContentWithState,
 } from "./render.js";
+
+const MAX_SUPERSEDED_RUN_IDS = 128;
 
 const CONTEXT_OVERFLOW_SIGNAL_RE =
   /\b(?:context|window|prompt|token|tokens|input|request|model)\b/i;
@@ -203,11 +211,18 @@ function upsertToolEntry(
 }
 
 export function createHookHandlers(deps: HookDeps) {
-  const { store, orphans, getToken, config } = deps;
+  const { store, orphans, getToken, config: configSource } = deps;
+  const getConfig: () => PluginConfig =
+    typeof configSource === "function" ? configSource : () => configSource;
+  let activeSnapshot: HookSnapshot | undefined;
+  const getEffectiveConfig = (): PluginConfig =>
+    activeSnapshot ? activeSnapshot.config : getConfig();
+  const readSnapshot = (): HookSnapshot =>
+    deps.readSnapshot ? deps.readSnapshot() : { config: getConfig(), getToken };
   const codeModeActivities = new CodeModeActivities();
 
   // Initialize the ToolHistoryManager
-  const toolHistoryManager = new ToolHistoryManager(config);
+  const toolHistoryManager = new ToolHistoryManager(getEffectiveConfig);
 
   function getCompactionToolCallId(session: SessionEntry): string {
     return `compaction:${session.compactionEpoch ?? 0}`;
@@ -239,7 +254,7 @@ export function createHookHandlers(deps: HookDeps) {
     return renderStatusContentWithState(
       history,
       true,
-      config.maxStatusMessageLength,
+      getEffectiveConfig().maxStatusMessageLength,
       mergeStatusDisplayStates(
         session.confirmedDisplayState,
         session.monotonicSafetyFloor,
@@ -315,25 +330,59 @@ export function createHookHandlers(deps: HookDeps) {
   function logHookEvent(
     hookName: string,
     _event: unknown,
-    ctx: { sessionKey?: string },
+    ctx: { sessionKey?: string; runId?: string },
   ) {
-    logger.debug(`${hookName} ctx: ${JSON.stringify(ctx)}`, {
+    logger.debug(hookName, {
       sessionKey: ctx.sessionKey,
+      runId: ctx.runId,
     });
   }
 
   async function updateSessionStatus(
     session: SessionEntry,
     isFinal: boolean,
+    snapshot?: HookSnapshot,
   ): Promise<void> {
+    const resolved = snapshot ?? readSnapshot();
+    const { config, getToken: snapshotGetToken } = resolved;
     await updateStatusMessage(
       session,
-      getToken,
+      snapshotGetToken,
       isFinal,
       config.maxDisplaySeconds * 1000,
       config.maxStatusMessageLength,
       config.replyMode,
     );
+  }
+
+  async function recordSteerIfNew(
+    session: SessionEntry,
+    steerText: string,
+    runId: string | undefined,
+    toolCallId: string,
+  ): Promise<void> {
+    const hasMatchingSteer =
+      (runId !== undefined && session.steeredRunIds?.has(runId)) ||
+      session.toolHistory.some(
+        (entry) =>
+          entry.toolName === "steer" && entry.params?.steer === steerText,
+      );
+    if (hasMatchingSteer) return;
+
+    toolHistoryManager.addEntry(session.toolHistory, {
+      toolCallId,
+      toolName: "steer",
+      params: { steer: steerText },
+      status: "completed",
+      startedAtMs: Date.now(),
+    });
+    if (runId) {
+      if (!session.steeredRunIds) {
+        session.steeredRunIds = new Set();
+      }
+      session.steeredRunIds.add(runId);
+    }
+    await updateSessionStatus(session, false);
   }
 
   async function replaceActivityGeneration(
@@ -347,6 +396,13 @@ export function createHookHandlers(deps: HookDeps) {
       nextOwnerSessionKey ??
       context?.sourceSessionKey ??
       activeSession.ownerSessionKey;
+    const mergedSuperseded = [
+      ...new Set([
+        ...(activeSession.supersededRunIds ?? []),
+        ...(activeSession.activeRunIds ?? []),
+        ...(activeSession.runId ? [activeSession.runId] : []),
+      ]),
+    ];
     const replacement: SessionEntry = {
       contextKey: activeSession.contextKey,
       channelId: context?.actualChannelId ?? activeSession.channelId,
@@ -357,11 +413,9 @@ export function createHookHandlers(deps: HookDeps) {
       generation: activeSession.generation + 1,
       runId: nextRunId,
       activeRunIds: nextRunId ? new Set([nextRunId]) : new Set(),
-      supersededRunIds: new Set([
-        ...(activeSession.supersededRunIds ?? []),
-        ...(activeSession.activeRunIds ?? []),
-        ...(activeSession.runId ? [activeSession.runId] : []),
-      ]),
+      supersededRunIds: new Set(
+        mergedSuperseded.slice(-MAX_SUPERSEDED_RUN_IDS),
+      ),
       finalized: false,
       compactionActive: false,
       compactionDepth: 0,
@@ -370,7 +424,7 @@ export function createHookHandlers(deps: HookDeps) {
       toolHistory: [],
     };
 
-    clearSessionTimer(activeSession);
+    clearAllSessionTimers(activeSession);
     store.sessions.set(activeSession.contextKey, replacement);
     logger.info(
       `replacing activity generation for ${activeSession.contextKey}`,
@@ -575,29 +629,12 @@ export function createHookHandlers(deps: HookDeps) {
         activeSession.accountId = ctx.accountId;
 
         if (steerText) {
-          const hasMatchingSteer =
-            (ctx.runId !== undefined &&
-              activeSession.steeredRunIds?.has(ctx.runId)) ||
-            activeSession.toolHistory.some(
-              (entry) =>
-                entry.toolName === "steer" && entry.params?.steer === steerText,
-            );
-          if (!hasMatchingSteer) {
-            toolHistoryManager.addEntry(activeSession.toolHistory, {
-              toolCallId: `steer:${event.messageId ?? ctx.runId ?? Date.now()}`,
-              toolName: "steer",
-              params: { steer: steerText },
-              status: "completed",
-              startedAtMs: Date.now(),
-            });
-            if (ctx.runId) {
-              if (!activeSession.steeredRunIds) {
-                activeSession.steeredRunIds = new Set();
-              }
-              activeSession.steeredRunIds.add(ctx.runId);
-            }
-            await updateSessionStatus(activeSession, false);
-          }
+          await recordSteerIfNew(
+            activeSession,
+            steerText,
+            ctx.runId,
+            `steer:${event.messageId ?? ctx.runId ?? Date.now()}`,
+          );
         }
         return;
       }
@@ -643,97 +680,103 @@ export function createHookHandlers(deps: HookDeps) {
     if (shouldSkipSession(ctx, "before_tool_call", event.runId)) return;
     const observedAtMs = Date.now();
     logHookEvent("before_tool_call", event, ctx);
-    orphans.pruneStale();
+    const snapshot = readSnapshot();
+    activeSnapshot = snapshot;
+    try {
+      orphans.pruneStale(snapshot.config.orphanTtlSeconds * 1000);
 
-    const sourceSessionKey = ctx.sessionKey;
-    const contextKey = getDiscordContextKey(sourceSessionKey);
-    const session = contextKey
-      ? await store.resolveSession(contextKey, sourceSessionKey)
-      : undefined;
-    const { toolCallId, toolName } = event;
+      const sourceSessionKey = ctx.sessionKey;
+      const contextKey = getDiscordContextKey(sourceSessionKey);
+      const session = contextKey
+        ? await store.resolveSession(contextKey, sourceSessionKey)
+        : undefined;
+      const { toolCallId, toolName } = event;
 
-    if (!session) {
-      if (toolCallId && toolName) {
-        orphans.add({
-          toolCallId,
-          toolName,
-          params: event.params ?? {},
-          createdAt: observedAtMs,
-          codeMode: codeModeDisplay(event, ctx),
-          sessionKey: ctx.sessionKey,
-          runId: event.runId ?? ctx.runId,
-        });
-        logger.debug(
-          `before_tool_call: orphaned tool call (no sessionKey). id=${event.toolCallId}`,
-          {
+      if (!session) {
+        if (toolCallId && toolName) {
+          orphans.add({
             toolCallId,
             toolName,
-          },
-        );
+            params: event.params ?? {},
+            createdAt: observedAtMs,
+            codeMode: codeModeDisplay(event, ctx),
+            sessionKey: ctx.sessionKey,
+            runId: event.runId ?? ctx.runId,
+          });
+          logger.debug(
+            `before_tool_call: orphaned tool call (no sessionKey). id=${event.toolCallId}`,
+            {
+              toolCallId,
+              toolName,
+            },
+          );
+        }
+        return;
       }
-      return;
-    }
 
-    if (!bindToolEventRun(session, event.runId, ctx.runId)) return;
+      if (!bindToolEventRun(session, event.runId, ctx.runId)) return;
 
-    if (session.finalized) {
-      logger.info("before_tool_call: skip finalized session.", {
-        sessionKey: ctx.sessionKey,
-        toolCallId: event.toolCallId,
-        runId: event.runId,
-        generation: session.generation,
+      if (session.finalized) {
+        logger.info("before_tool_call: skip finalized session.", {
+          sessionKey: ctx.sessionKey,
+          toolCallId: event.toolCallId,
+          runId: event.runId,
+          generation: session.generation,
+        });
+        return;
+      }
+
+      if (session.overflowRecoveryPending) {
+        clearOverflowRecoveryState(session);
+        clearSessionTimer(session);
+      }
+      if (session.compactionActive) {
+        finishCompactionEntry(session, "completed");
+      }
+
+      if (!toolCallId) return;
+      const codeActivity = codeModeActivities.before(
+        session,
+        event,
+        ctx,
+        observedAtMs,
+      );
+      if (codeActivity) {
+        if (!session.toolHistory.includes(codeActivity.entry)) {
+          toolHistoryManager.addEntry(session.toolHistory, codeActivity.entry);
+        }
+        updateSessionStatus(session, false, snapshot).catch((err: unknown) => {
+          logger.warn("before_tool_call: Code Mode status update failed.", {
+            error: String(err),
+          });
+        });
+        return;
+      }
+      upsertToolEntry(toolHistoryManager, session.toolHistory, {
+        toolCallId,
+        toolName,
+        params: event.params,
+        status: "pending",
+        startedAtMs: observedAtMs,
       });
-      return;
-    }
 
-    if (session.overflowRecoveryPending) {
-      clearOverflowRecoveryState(session);
-      clearSessionTimer(session);
-    }
-    if (session.compactionActive) {
-      finishCompactionEntry(session, "completed");
-    }
-
-    if (!toolCallId) return;
-    const codeActivity = codeModeActivities.before(
-      session,
-      event,
-      ctx,
-      observedAtMs,
-    );
-    if (codeActivity) {
-      if (!session.toolHistory.includes(codeActivity.entry)) {
-        toolHistoryManager.addEntry(session.toolHistory, codeActivity.entry);
-      }
-      updateSessionStatus(session, false).catch((err: unknown) => {
-        logger.warn("before_tool_call: Code Mode status update failed.", {
+      const update = updateSessionStatus(session, false, snapshot);
+      update.catch((err: unknown) => {
+        logger.warn("before_tool_call: status update failed.", {
+          contextKey: session.contextKey,
           error: String(err),
         });
       });
-      return;
+    } finally {
+      activeSnapshot = undefined;
     }
-    upsertToolEntry(toolHistoryManager, session.toolHistory, {
-      toolCallId,
-      toolName,
-      params: event.params,
-      status: "pending",
-      startedAtMs: observedAtMs,
-    });
-
-    const update = updateSessionStatus(session, false);
-    update.catch((err: unknown) => {
-      logger.warn("before_tool_call: status update failed.", {
-        contextKey: session.contextKey,
-        error: String(err),
-      });
-    });
   }
 
   async function onAfterToolCall(event: AfterToolCallEvent, ctx: ToolContext) {
     if (shouldSkipSession(ctx, "after_tool_call", event.runId)) return;
     const observedAtMs = Date.now();
     logHookEvent("after_tool_call", event, ctx);
-    orphans.pruneStale();
+    orphans.pruneStale(getConfig().orphanTtlSeconds * 1000);
 
     const sourceSessionKey = ctx.sessionKey;
     const contextKey = getDiscordContextKey(sourceSessionKey);
@@ -773,7 +816,10 @@ export function createHookHandlers(deps: HookDeps) {
         { toolCallId },
       );
       if (orphan) {
-        if (observedAtMs - orphan.createdAt <= config.orphanTtlSeconds * 1000) {
+        if (
+          observedAtMs - orphan.createdAt <=
+          getConfig().orphanTtlSeconds * 1000
+        ) {
           toolEntry = {
             toolCallId: orphan.toolCallId,
             toolName: orphan.toolName,
@@ -837,37 +883,20 @@ export function createHookHandlers(deps: HookDeps) {
         (event.error || event.result !== undefined)
           ? { result: event.error ? undefined : event.result }
           : {};
-      if (event.error) {
-        toolHistoryManager.updateEntry(session.toolHistory, updateToolCallId, {
-          toolCallId: nextToolCallId,
-          toolName: nextToolName,
-          params: event.params,
-          status: "error",
-          error: event.error,
-          durationMs: nextDurationMs,
-          ...resultUpdate,
-        });
-      } else if (isOrphanReconcile) {
-        toolHistoryManager.updateEntry(session.toolHistory, updateToolCallId, {
-          toolCallId: nextToolCallId,
-          toolName: nextToolName,
-          params: event.params,
-          status: "orphan-completed",
-          error: undefined,
-          durationMs: nextDurationMs,
-          ...resultUpdate,
-        });
-      } else {
-        toolHistoryManager.updateEntry(session.toolHistory, updateToolCallId, {
-          toolCallId: nextToolCallId,
-          toolName: nextToolName,
-          params: event.params,
-          status: "completed",
-          error: undefined,
-          durationMs: nextDurationMs,
-          ...resultUpdate,
-        });
-      }
+      const status: ToolEntry["status"] = event.error
+        ? "error"
+        : isOrphanReconcile
+          ? "orphan-completed"
+          : "completed";
+      toolHistoryManager.updateEntry(session.toolHistory, updateToolCallId, {
+        toolCallId: nextToolCallId,
+        toolName: nextToolName,
+        params: event.params,
+        status,
+        error: event.error ? event.error : undefined,
+        durationMs: nextDurationMs,
+        ...resultUpdate,
+      });
       try {
         await updateSessionStatus(session, false);
       } catch (err) {
@@ -982,30 +1011,12 @@ export function createHookHandlers(deps: HookDeps) {
 
           const steerText = event.cleanedBody?.trim();
           if (steerText) {
-            const hasMatchingSteer =
-              (ctx.runId !== undefined &&
-                session.steeredRunIds?.has(ctx.runId)) ||
-              session.toolHistory.some(
-                (entry) =>
-                  entry.toolName === "steer" &&
-                  entry.params?.steer === steerText,
-              );
-            if (!hasMatchingSteer) {
-              toolHistoryManager.addEntry(session.toolHistory, {
-                toolCallId: `steer:${ctx.runId ?? Date.now()}`,
-                toolName: "steer",
-                params: { steer: steerText },
-                status: "completed",
-                startedAtMs: Date.now(),
-              });
-              if (ctx.runId) {
-                if (!session.steeredRunIds) {
-                  session.steeredRunIds = new Set();
-                }
-                session.steeredRunIds.add(ctx.runId);
-              }
-              await updateSessionStatus(session, false);
-            }
+            await recordSteerIfNew(
+              session,
+              steerText,
+              ctx.runId,
+              `steer:${ctx.runId ?? Date.now()}`,
+            );
           }
           return { handled: false };
         }

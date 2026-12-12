@@ -1,8 +1,8 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import type { ChannelMeta, SessionEntry } from "./types.js";
 import { sleep } from "./discord-api.js";
 import { SESSION_RESOLVE_RETRY_MS } from "./constants.js";
-import { clearSessionTimer } from "./helpers.js";
+import { clearAllSessionTimers } from "./helpers.js";
 
 export function createSessionStore() {
   const sessions = new Map<string, SessionEntry>();
@@ -57,8 +57,9 @@ export function createSessionStore() {
         return;
       }
     }
-    if (session) {
-      clearSessionTimer(session);
+    const target = session ?? sessions.get(contextKey);
+    if (target) {
+      clearAllSessionTimers(target);
     }
     // Always clean up maps to prevent memory leaks if they get out of sync
     sessions.delete(contextKey);

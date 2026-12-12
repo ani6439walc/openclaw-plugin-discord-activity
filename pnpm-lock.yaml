@@ -168,9 +168,6 @@ importers:
 
   .:
     dependencies:
-      '@typesafe-ai/sdk':
-        specifier: 0.7.0
-        version: 0.7.0
       openclaw:
         specifier: 2026.12.7
         version: 2026.12.7(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)
@@ -1000,10 +997,6 @@ packages:
 
   '@types/retry@0.12.0':
     resolution: {integrity: sha512-wWKOClTTiizcZhXnPY4wikVAwmdYHp8q6DmC+EJUzAMsycb7HB32Kh9RN4+0gExjmPmZSAQjgURXIGATPegAvA==}
-
-  '@typesafe-ai/sdk@0.7.0':
-    resolution: {integrity: sha512-Yg3OZArCQMJx98ut8QVkhx3rFo9ON7pz8Hjzv8c3FGz69Sk8jYftLOlz+Wf6kq6jol/1m08aBnjRAzJr2x3GoQ==}
-    engines: {node: '>=22'}
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
@@ -2809,23 +2802,17 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lydell/node-pty-darwin-arm64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-darwin-arm64@1.2.0-beta.18': {}
 
-  '@lydell/node-pty-darwin-x64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-darwin-x64@1.2.0-beta.18': {}
 
-  '@lydell/node-pty-linux-arm64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-linux-arm64@1.2.0-beta.18': {}
 
-  '@lydell/node-pty-linux-x64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-linux-x64@1.2.0-beta.18': {}
 
-  '@lydell/node-pty-win32-arm64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-win32-arm64@1.2.0-beta.18': {}
 
-  '@lydell/node-pty-win32-x64@1.2.0-beta.18':
-    optional: true
+  '@lydell/node-pty-win32-x64@1.2.0-beta.18': {}
 
   '@lydell/node-pty@1.2.0-beta.18':
     optionalDependencies:
@@ -2917,35 +2904,25 @@ snapshots:
       - utf-8-validate
       - ws
 
-  '@openclaw/fs-safe-darwin-arm64@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-darwin-arm64@0.28.2': {}
 
-  '@openclaw/fs-safe-darwin-x64@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-darwin-x64@0.28.2': {}
 
-  '@openclaw/fs-safe-freebsd-arm64@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-freebsd-arm64@0.28.2': {}
 
-  '@openclaw/fs-safe-freebsd-x64@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-freebsd-x64@0.28.2': {}
 
-  '@openclaw/fs-safe-linux-arm64-gnu@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-linux-arm64-gnu@0.28.2': {}
 
-  '@openclaw/fs-safe-linux-arm64-musl@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-linux-arm64-musl@0.28.2': {}
 
-  '@openclaw/fs-safe-linux-x64-gnu@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-linux-x64-gnu@0.28.2': {}
 
-  '@openclaw/fs-safe-linux-x64-musl@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-linux-x64-musl@0.28.2': {}
 
-  '@openclaw/fs-safe-win32-arm64-msvc@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-win32-arm64-msvc@0.28.2': {}
 
-  '@openclaw/fs-safe-win32-x64-msvc@0.28.2':
-    optional: true
+  '@openclaw/fs-safe-win32-x64-msvc@0.28.2': {}
 
   '@openclaw/fs-safe@0.28.2':
     optionalDependencies:
@@ -2961,35 +2938,25 @@ snapshots:
       '@openclaw/fs-safe-win32-x64-msvc': 0.28.2
       jszip: 3.10.2
 
-  '@openclaw/proc-safe-darwin-arm64@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-darwin-arm64@0.6.0': {}
 
-  '@openclaw/proc-safe-darwin-x64@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-darwin-x64@0.6.0': {}
 
-  '@openclaw/proc-safe-freebsd-arm64@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-freebsd-arm64@0.6.0': {}
 
-  '@openclaw/proc-safe-freebsd-x64@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-freebsd-x64@0.6.0': {}
 
-  '@openclaw/proc-safe-linux-arm64-gnu@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-linux-arm64-gnu@0.6.0': {}
 
-  '@openclaw/proc-safe-linux-arm64-musl@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-linux-arm64-musl@0.6.0': {}
 
-  '@openclaw/proc-safe-linux-x64-gnu@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-linux-x64-gnu@0.6.0': {}
 
-  '@openclaw/proc-safe-linux-x64-musl@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-linux-x64-musl@0.6.0': {}
 
-  '@openclaw/proc-safe-win32-arm64-msvc@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-win32-arm64-msvc@0.6.0': {}
 
-  '@openclaw/proc-safe-win32-x64-msvc@0.6.0':
-    optional: true
+  '@openclaw/proc-safe-win32-x64-msvc@0.6.0': {}
 
   '@openclaw/proc-safe@0.6.0':
     optionalDependencies:
@@ -3037,41 +3004,29 @@ snapshots:
 
   '@protobufjs/utf8@1.1.1': {}
 
-  '@resvg/resvg-js-android-arm-eabi@2.6.2':
-    optional: true
+  '@resvg/resvg-js-android-arm-eabi@2.6.2': {}
 
-  '@resvg/resvg-js-android-arm64@2.6.2':
-    optional: true
+  '@resvg/resvg-js-android-arm64@2.6.2': {}
 
-  '@resvg/resvg-js-darwin-arm64@2.6.2':
-    optional: true
+  '@resvg/resvg-js-darwin-arm64@2.6.2': {}
 
-  '@resvg/resvg-js-darwin-x64@2.6.2':
-    optional: true
+  '@resvg/resvg-js-darwin-x64@2.6.2': {}
 
-  '@resvg/resvg-js-linux-arm-gnueabihf@2.6.2':
-    optional: true
+  '@resvg/resvg-js-linux-arm-gnueabihf@2.6.2': {}
 
-  '@resvg/resvg-js-linux-arm64-gnu@2.6.2':
-    optional: true
+  '@resvg/resvg-js-linux-arm64-gnu@2.6.2': {}
 
-  '@resvg/resvg-js-linux-arm64-musl@2.6.2':
-    optional: true
+  '@resvg/resvg-js-linux-arm64-musl@2.6.2': {}
 
-  '@resvg/resvg-js-linux-x64-gnu@2.6.2':
-    optional: true
+  '@resvg/resvg-js-linux-x64-gnu@2.6.2': {}
 
-  '@resvg/resvg-js-linux-x64-musl@2.6.2':
-    optional: true
+  '@resvg/resvg-js-linux-x64-musl@2.6.2': {}
 
-  '@resvg/resvg-js-win32-arm64-msvc@2.6.2':
-    optional: true
+  '@resvg/resvg-js-win32-arm64-msvc@2.6.2': {}
 
-  '@resvg/resvg-js-win32-ia32-msvc@2.6.2':
-    optional: true
+  '@resvg/resvg-js-win32-ia32-msvc@2.6.2': {}
 
-  '@resvg/resvg-js-win32-x64-msvc@2.6.2':
-    optional: true
+  '@resvg/resvg-js-win32-x64-msvc@2.6.2': {}
 
   '@resvg/resvg-js@2.6.2':
     optionalDependencies:
@@ -3157,23 +3112,17 @@ snapshots:
 
   '@tokenizer/token@0.3.0': {}
 
-  '@trycua/cua-driver-darwin-arm64@0.37.0':
-    optional: true
+  '@trycua/cua-driver-darwin-arm64@0.37.0': {}
 
-  '@trycua/cua-driver-darwin-x64@0.37.0':
-    optional: true
+  '@trycua/cua-driver-darwin-x64@0.37.0': {}
 
-  '@trycua/cua-driver-linux-arm64-gnu@0.37.0':
-    optional: true
+  '@trycua/cua-driver-linux-arm64-gnu@0.37.0': {}
 
-  '@trycua/cua-driver-linux-x64-gnu@0.37.0':
-    optional: true
+  '@trycua/cua-driver-linux-x64-gnu@0.37.0': {}
 
-  '@trycua/cua-driver-win32-arm64-msvc@0.37.0':
-    optional: true
+  '@trycua/cua-driver-win32-arm64-msvc@0.37.0': {}
 
-  '@trycua/cua-driver-win32-x64-msvc@0.37.0':
-    optional: true
+  '@trycua/cua-driver-win32-x64-msvc@0.37.0': {}
 
   '@trycua/cua-driver@0.37.0':
     dependencies:
@@ -3215,8 +3164,6 @@ snapshots:
       pg-types: 2.2.0
 
   '@types/retry@0.12.0': {}
-
-  '@typesafe-ai/sdk@0.7.0': {}
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     optional: true
@@ -3280,29 +3227,21 @@ snapshots:
 
   '@ubjs/core@0.31.0-3': {}
 
-  '@ubjs/node-darwin-arm64@0.31.0-3':
-    optional: true
+  '@ubjs/node-darwin-arm64@0.31.0-3': {}
 
-  '@ubjs/node-darwin-x64@0.31.0-3':
-    optional: true
+  '@ubjs/node-darwin-x64@0.31.0-3': {}
 
-  '@ubjs/node-linux-arm64-gnu@0.31.0-3':
-    optional: true
+  '@ubjs/node-linux-arm64-gnu@0.31.0-3': {}
 
-  '@ubjs/node-linux-arm64-musl@0.31.0-3':
-    optional: true
+  '@ubjs/node-linux-arm64-musl@0.31.0-3': {}
 
-  '@ubjs/node-linux-x64-gnu@0.31.0-3':
-    optional: true
+  '@ubjs/node-linux-x64-gnu@0.31.0-3': {}
 
-  '@ubjs/node-linux-x64-musl@0.31.0-3':
-    optional: true
+  '@ubjs/node-linux-x64-musl@0.31.0-3': {}
 
-  '@ubjs/node-win32-arm64-msvc@0.31.0-3':
-    optional: true
+  '@ubjs/node-win32-arm64-msvc@0.31.0-3': {}
 
-  '@ubjs/node-win32-x64-msvc@0.31.0-3':
-    optional: true
+  '@ubjs/node-win32-x64-msvc@0.31.0-3': {}
 
   '@ubjs/node@0.31.0-3':
     optionalDependencies:

@@ -6,7 +6,7 @@ import {
 } from "./decision-gate-status.js";
 
 export const HINDSIGHT_MEMORY_EVENT_STREAM = "plugin:hindsight-memory";
-export const HINDSIGHT_MEMORY_TOOL = "hindsight-memory";
+const HINDSIGHT_MEMORY_TOOL = "hindsight-memory";
 
 const SUMMARY_ID_PREFIX = "hindsight-memory-summary:";
 export const HINDSIGHT_MEMORY_DECISION_ID_PREFIX = "hindsight-memory-decision:";

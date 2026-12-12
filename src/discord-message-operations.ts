@@ -1,4 +1,4 @@
-import { logger } from "../api.js";
+import { logger } from "./api.js";
 import type { GetTokenFn, SessionEntry } from "./types.js";
 import {
   sendMessageWithResult as sendDiscordMessageWithResult,
@@ -13,6 +13,33 @@ import type {
 } from "./discord-api.js";
 import { extractUserIdFromDirectSessionKey } from "./parser.js";
 import { isEmptyStatusContent } from "./helpers.js";
+
+type TokenResolutionResult =
+  | { ok: true; token: string }
+  | { ok: false; reason: "token-resolution-error" | "missing-token" };
+
+function resolveTokenForOperation(
+  getToken: GetTokenFn,
+  accountId: string | undefined,
+  action: "edit" | "delete" | "send",
+  missingLogPrefix: string,
+  missingLogFields: Record<string, unknown>,
+): TokenResolutionResult {
+  let token: string;
+  try {
+    token = getToken(accountId);
+  } catch (error) {
+    logger.warn(`Unable to resolve Discord token; skipping status ${action}.`, {
+      error: String(error),
+    });
+    return { ok: false, reason: "token-resolution-error" };
+  }
+  if (!token) {
+    logger.warn(`${missingLogPrefix}: no token available`, missingLogFields);
+    return { ok: false, reason: "missing-token" };
+  }
+  return { ok: true, token };
+}
 
 export async function editDiscordStatusMessageWithResult(
   getToken: GetTokenFn,
@@ -31,26 +58,17 @@ export async function editDiscordStatusMessageWithResult(
       reason: "empty-content",
     };
   }
-  let token: string;
-  try {
-    token = getToken(accountId);
-  } catch (error) {
-    logger.warn("Unable to resolve Discord token; skipping status edit.", {
-      error: String(error),
-    });
+  const resolved = resolveTokenForOperation(
+    getToken,
+    accountId,
+    "edit",
+    "editDiscordStatusMessage",
+    { channelId, messageId },
+  );
+  if (!resolved.ok) {
     return {
       outcome: "rejected",
-      reason: "token-resolution-error",
-    };
-  }
-  if (!token) {
-    logger.warn("editDiscordStatusMessage: no token available", {
-      channelId,
-      messageId,
-    });
-    return {
-      outcome: "rejected",
-      reason: "missing-token",
+      reason: resolved.reason,
     };
   }
 
@@ -58,7 +76,7 @@ export async function editDiscordStatusMessageWithResult(
     channelId,
     messageId,
     content,
-    token,
+    resolved.token,
   );
 }
 
@@ -68,32 +86,26 @@ export async function deleteDiscordStatusMessageWithResult(
   messageId: string,
   accountId?: string,
 ): Promise<DeleteMessageResult> {
-  let token: string;
-  try {
-    token = getToken(accountId);
-  } catch (error) {
-    logger.warn("Unable to resolve Discord token; skipping status delete.", {
-      error: String(error),
-    });
+  const resolved = resolveTokenForOperation(
+    getToken,
+    accountId,
+    "delete",
+    "deleteDiscordStatusMessage",
+    { channelId, messageId },
+  );
+  if (!resolved.ok) {
     return {
       deleted: false,
       retryable: false,
-      reason: "token-resolution-error",
-    };
-  }
-  if (!token) {
-    logger.warn("deleteDiscordStatusMessage: no token available", {
-      channelId,
-      messageId,
-    });
-    return {
-      deleted: false,
-      retryable: false,
-      reason: "missing-token",
+      reason: resolved.reason,
     };
   }
 
-  return await deleteDiscordMessageWithResult(channelId, messageId, token);
+  return await deleteDiscordMessageWithResult(
+    channelId,
+    messageId,
+    resolved.token,
+  );
 }
 
 export async function sendDiscordStatusWithDmFallbackWithResult(
@@ -113,28 +125,23 @@ export async function sendDiscordStatusWithDmFallbackWithResult(
       reason: "empty-content",
     };
   }
-  let token: string;
-  try {
-    token = getToken(session.accountId);
-  } catch (error) {
-    logger.warn("Unable to resolve Discord token; skipping status send.", {
-      error: String(error),
-    });
-    return {
-      outcome: "rejected",
-      reason: "token-resolution-error",
-    };
-  }
-  if (!token) {
-    logger.warn("sendDiscordStatusWithDmFallback: no token available", {
+  const resolved = resolveTokenForOperation(
+    getToken,
+    session.accountId,
+    "send",
+    "sendDiscordStatusWithDmFallback",
+    {
       contextKey: session.contextKey,
       channelId: session.channelId,
-    });
+    },
+  );
+  if (!resolved.ok) {
     return {
       outcome: "rejected",
-      reason: "missing-token",
+      reason: resolved.reason,
     };
   }
+  const { token } = resolved;
 
   // Preemptively resolve DM channel for direct-message sessions
   const userId = extractUserIdFromDirectSessionKey(session.ownerSessionKey);

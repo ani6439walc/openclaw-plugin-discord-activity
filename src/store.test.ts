@@ -122,5 +122,18 @@ describe("createSessionStore", () => {
       store.clearSessionState("discord:channel:123", session, 999);
       expect(store.sessions.has("discord:channel:123")).toBe(true);
     });
+
+    it("clears both clearTimer and maxDisplayTimer when clearing session state", () => {
+      store.contexts.set("discord:channel:123", { actualChannelId: "123" });
+      const session = store.getOrCreateSession("discord:channel:123")!;
+      session.clearTimer = setTimeout(() => {}, 60_000);
+      session.maxDisplayTimer = setTimeout(() => {}, 60_000);
+
+      store.clearSessionState("discord:channel:123", session);
+
+      expect(session.clearTimer).toBeUndefined();
+      expect(session.maxDisplayTimer).toBeUndefined();
+      expect(store.sessions.has("discord:channel:123")).toBe(false);
+    });
   });
 });

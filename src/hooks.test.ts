@@ -4198,4 +4198,39 @@ describe("createHookHandlers", () => {
       expect(rows).toEqual(["    │ ", "    ╰   const x=1;return x;"]);
     });
   });
+
+  it("bounds supersededRunIds to 128 latest entries and clears both timers on generation replacement", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ id: "status_1" }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const sessionKey = "agent:main:discord:channel:999";
+    await handlers.onMessageReceived(
+      { messageId: "msg_0", metadata: { to: "channel:999" } },
+      { channelId: "discord", sessionKey, runId: "run_0" },
+    );
+    const firstSession = store.sessions.get("discord:channel:999")!;
+    firstSession.clearTimer = setTimeout(() => {}, 60_000);
+    firstSession.maxDisplayTimer = setTimeout(() => {}, 60_000);
+    firstSession.supersededRunIds = new Set(
+      Array.from({ length: 140 }, (_, i) => `old_${i}`),
+    );
+    firstSession.finalized = true;
+
+    await handlers.onMessageReceived(
+      { messageId: "msg_1", metadata: { to: "channel:999" } },
+      { channelId: "discord", sessionKey, runId: "run_1" },
+    );
+
+    expect(firstSession.clearTimer).toBeUndefined();
+    expect(firstSession.maxDisplayTimer).toBeUndefined();
+    const replaced = store.sessions.get("discord:channel:999")!;
+    expect(replaced.supersededRunIds?.size).toBe(128);
+    expect(replaced.supersededRunIds?.has("run_0")).toBe(true);
+    expect(replaced.supersededRunIds?.has("old_139")).toBe(true);
+    expect(replaced.supersededRunIds?.has("old_0")).toBe(false);
+  });
 });

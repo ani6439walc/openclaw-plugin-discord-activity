@@ -66,11 +66,11 @@ export function getDiscordContextKey(
   return match ? match[0].toLowerCase() : undefined;
 }
 
-export function isSubagentSessionKey(sessionKey: string | undefined): boolean {
+function isSubagentSessionKey(sessionKey: string | undefined): boolean {
   return typeof sessionKey === "string" && sessionKey.includes(":subagent:");
 }
 
-export function isSkillHarnessReviewSessionKey(
+function isSkillHarnessReviewSessionKey(
   sessionKey: string | undefined,
 ): boolean {
   return (

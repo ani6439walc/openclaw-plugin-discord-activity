@@ -8,7 +8,7 @@ function normalizeToolName(toolName: string): string {
   return toolName.trim().toLowerCase();
 }
 
-export function getOpenClawToolSuffix(toolName: string): string | undefined {
+function getOpenClawToolSuffix(toolName: string): string | undefined {
   const trimmed = toolName.trim();
   const normalized = normalizeToolName(trimmed);
   if (!normalized.startsWith("openclaw")) {
