@@ -80,7 +80,7 @@
         "type": "object",
         "additionalProperties": false,
         "default": { "enabled": true },
-        "description": "Jev-selected reaction on incoming Discord messages, using the same context filters as status cards",
+        "description": "Decision-model-selected reaction on incoming Discord messages, using the same context filters as status cards",
         "properties": {
           "enabled": {
             "type": "boolean",

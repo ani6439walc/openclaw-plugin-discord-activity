@@ -16,10 +16,14 @@ export class ToolHistoryManager {
   /**
    * Adds a new tool entry to the history
    */
-  addEntry(history: ToolEntry[], entry: ToolEntry): void {
+  addEntry(
+    history: ToolEntry[],
+    entry: ToolEntry,
+    maxToolHistoryLength?: number,
+  ): void {
     this.ensureDisplayId(entry);
     history.push(entry);
-    this.trim(history);
+    this.trim(history, maxToolHistoryLength);
   }
 
   /**
@@ -43,18 +47,19 @@ export class ToolHistoryManager {
   /**
    * Trims the history to the maximum allowed length
    */
-  trim(history: ToolEntry[]): void {
-    const maxLength = this.getConfig().maxToolHistoryLength;
+  trim(history: ToolEntry[], maxToolHistoryLength?: number): void {
+    const maxLength =
+      maxToolHistoryLength ?? this.getConfig().maxToolHistoryLength;
     while (history.length > maxLength) {
       history.shift();
     }
   }
 
   /**
-   * Checks if an entry is a subagent tool entry
+   * Checks if an entry belongs to a subagent group (including retired prefixed entries)
    */
   isSubagentEntry(entry: ToolEntry, prefix: SubagentToolName): boolean {
-    return entry.toolName === prefix;
+    return entry.toolName === prefix || entry.toolName.startsWith(`${prefix}:`);
   }
 
   /**

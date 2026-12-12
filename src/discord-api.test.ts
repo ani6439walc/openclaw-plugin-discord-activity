@@ -727,4 +727,27 @@ describe("deleteMessageWithResult", () => {
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("bounds stalled response bodies within each attempt timeout and retries", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          text: () => new Promise<string>(() => {}),
+        }) as unknown as Response,
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sendPromise = sendMessageWithResult("channel_1", "hello", "token");
+    await vi.runAllTimersAsync();
+
+    await expect(sendPromise).resolves.toEqual({
+      outcome: "uncertain",
+      reason: "network-error",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

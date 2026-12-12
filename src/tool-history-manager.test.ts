@@ -191,4 +191,33 @@ describe("ToolHistoryManager", () => {
       "hindsight-memory",
     ]);
   });
+
+  it("evicts retired prefixed subagent entries when replacing the group", () => {
+    const history: ToolEntry[] = [
+      {
+        toolCallId: "legacy-result",
+        toolName: "skill-harness:result",
+        params: { text: "legacy" },
+        status: "completed",
+      },
+      {
+        toolCallId: "normal-1",
+        toolName: "read",
+        params: {},
+        status: "completed",
+      },
+    ];
+    manager.replaceSubagentGroup(history, "skill-harness", [
+      {
+        toolCallId: "skill-harness",
+        toolName: "skill-harness",
+        params: { result: "1 skill selected: foo" },
+        status: "completed",
+      },
+    ]);
+    expect(history.map((entry) => entry.toolName)).toEqual([
+      "skill-harness",
+      "read",
+    ]);
+  });
 });

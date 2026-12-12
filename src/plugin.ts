@@ -60,7 +60,7 @@ function createPluginConfigReader(
 
   return (snapshot?: OpenClawConfig) => {
     const hasCurrentFn = typeof api.runtime?.config?.current === "function";
-    if (!snapshot && !hasCurrentFn) {
+    if (!hasCurrentFn) {
       return startupConfig;
     }
 
@@ -88,10 +88,7 @@ function createPluginConfigReader(
         plugins?: { entries?: Record<string, { config?: unknown }> };
       }
     )?.plugins;
-    if (pluginsSection === undefined) {
-      return startupConfig;
-    }
-    const raw = pluginsSection.entries?.[PLUGIN_ID]?.config;
+    const raw = pluginsSection?.entries?.[PLUGIN_ID]?.config;
 
     if (cachedHasLiveSnapshot && raw === cachedRaw) {
       return lastValid;
@@ -157,9 +154,11 @@ export default definePluginEntry({
     }
 
     const getPluginConfig = createPluginConfigReader(api);
+    let disposed = false;
     const handlers = createHookHandlers({
       store: defaultStore,
       orphans: defaultOrphans,
+      isDisposed: () => disposed,
       isRunSettled: async (runId) => {
         const result = await api.runtime.subagent.waitForRun({
           runId,
@@ -294,7 +293,6 @@ export default definePluginEntry({
     api.on("after_compaction", handlers.onAfterCompaction);
 
     const releaseRuntime = registerActivityRuntimeInstance();
-    let disposed = false;
     const dispose = (forceClearTimers = false): Promise<void> => {
       if (!disposed) {
         disposed = true;
@@ -327,6 +325,8 @@ export default definePluginEntry({
       }
     }
     lifecycle?.onDispose?.(() => dispose(false));
-    api.on("gateway_stop", () => dispose(true));
+    api.on("gateway_stop", (event?: { reason?: string }) =>
+      dispose(event?.reason !== "plugin replacement"),
+    );
   },
 });

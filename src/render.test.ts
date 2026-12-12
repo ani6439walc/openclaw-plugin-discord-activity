@@ -1307,6 +1307,34 @@ describe("renderStatusContent", () => {
     expect(stripAnsi(result)).toContain("🧠 hindsight-memory ▾ ←");
   });
 
+  it("never promotes retired prefixed subagent entries into ordinary tool blocks", () => {
+    const entries: ToolEntry[] = [
+      {
+        toolCallId: "legacy-result",
+        toolName: "skill-harness:result",
+        params: { text: "legacy" },
+        status: "completed",
+      },
+      makeEntry({
+        toolCallId: "progress",
+        toolName: "progress_card",
+        params: { markdown: "Main work" },
+        status: "completed",
+      }),
+      makeEntry({
+        toolCallId: "normal-1",
+        toolName: "read",
+        params: { path: "README.md" },
+        status: "completed",
+      }),
+    ];
+    const rendered = stripAnsi(renderStatusContent(entries, true));
+    expect(rendered).toContain("📋 progress");
+    expect(rendered).toContain("read");
+    expect(rendered).not.toContain("skill-harness:result");
+    expect(rendered).not.toContain("skill-harness");
+  });
+
   it("renders skill-harness group with pending suffix", () => {
     const entries: ToolEntry[] = [
       {

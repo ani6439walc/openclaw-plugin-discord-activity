@@ -148,7 +148,7 @@ function getParentSuffix(group: readonly ToolEntry[]): string {
 }
 
 function isSubagentToolEntry(entry: ToolEntry, prefix: string): boolean {
-  return entry.toolName === prefix;
+  return entry.toolName === prefix || entry.toolName.startsWith(`${prefix}:`);
 }
 
 function isMainAgentEntry(entry: ToolEntry): boolean {

@@ -125,6 +125,7 @@ export type HookDeps = {
   getToken: GetTokenFn;
   config: PluginConfig | (() => PluginConfig);
   readSnapshot?: () => HookSnapshot;
+  isDisposed?: () => boolean;
   isRunSettled?: (runId: string) => Promise<boolean>;
 };
 

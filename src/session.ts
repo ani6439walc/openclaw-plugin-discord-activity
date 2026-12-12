@@ -30,6 +30,7 @@ type ActivityRuntimeState = {
   readonly store: ReturnType<typeof createSessionStore>;
   readonly orphans: ReturnType<typeof createOrphanManager>;
   activeRegistrations?: number;
+  hasRegistered?: boolean;
 };
 const activityGlobal = globalThis as typeof globalThis & {
   [ACTIVITY_RUNTIME_KEY]?: ActivityRuntimeState;
@@ -38,9 +39,17 @@ const activityRuntimeState = (activityGlobal[ACTIVITY_RUNTIME_KEY] ??= {
   store: createSessionStore(),
   orphans: createOrphanManager(),
   activeRegistrations: 0,
+  hasRegistered: false,
 });
 export const { store: defaultStore, orphans: defaultOrphans } =
   activityRuntimeState;
+
+function canArmSessionTimers(): boolean {
+  return !(
+    activityRuntimeState.hasRegistered &&
+    (activityRuntimeState.activeRegistrations ?? 0) === 0
+  );
+}
 
 function clearAllDefaultSessionTimers(): void {
   for (const session of defaultStore.sessions.values()) {
@@ -51,6 +60,7 @@ function clearAllDefaultSessionTimers(): void {
 export function registerActivityRuntimeInstance(): (
   forceClearTimers?: boolean,
 ) => void {
+  activityRuntimeState.hasRegistered = true;
   activityRuntimeState.activeRegistrations =
     (activityRuntimeState.activeRegistrations ?? 0) + 1;
   let released = false;
@@ -310,6 +320,11 @@ export function scheduleSessionCleanup(
 
   if (session.clearTimer) {
     clearTimeout(session.clearTimer);
+    session.clearTimer = undefined;
+  }
+
+  if (!canArmSessionTimers()) {
+    return;
   }
 
   session.clearTimer = setTimeout(() => {
@@ -420,6 +435,11 @@ function startMaxDisplayTimer(
 ) {
   if (session.maxDisplayTimer) {
     clearTimeout(session.maxDisplayTimer);
+    session.maxDisplayTimer = undefined;
+  }
+
+  if (!canArmSessionTimers()) {
+    return;
   }
 
   session.maxDisplayTimer = setTimeout(() => {
@@ -465,6 +485,8 @@ export async function updateStatusMessage(
   maxDisplayMs?: number,
   maxStatusMessageLength = DEFAULT_MAX_STATUS_MESSAGE_LENGTH,
   replyMode: "all" | "direct" = "all",
+  liveGetToken: (accountId?: string) => string = getToken,
+  isDisposed?: () => boolean,
 ) {
   const expectedGeneration = session.generation;
   const expectedOwner = session.ownerSessionKey;
@@ -482,9 +504,15 @@ export async function updateStatusMessage(
     session.statusMessageId &&
     maxDisplayMs &&
     maxDisplayMs > 0 &&
+    !isDisposed?.() &&
     isExpectedCurrentSession()
   ) {
-    startMaxDisplayTimer(session, session.contextKey, maxDisplayMs, getToken);
+    startMaxDisplayTimer(
+      session,
+      session.contextKey,
+      maxDisplayMs,
+      liveGetToken,
+    );
   }
 
   await runSerializedSessionOperation(
@@ -547,7 +575,7 @@ export async function updateStatusMessage(
               result.messageId,
               "late_status_create",
               operationGetToken,
-              getToken,
+              liveGetToken,
             );
           }
           return;
@@ -580,13 +608,14 @@ export async function updateStatusMessage(
           maxDisplayMs &&
           maxDisplayMs > 0 &&
           !session.compactionActive &&
-          !session.overflowRecoveryPending
+          !session.overflowRecoveryPending &&
+          !isDisposed?.()
         ) {
           startMaxDisplayTimer(
             session,
             session.contextKey,
             maxDisplayMs,
-            getToken,
+            liveGetToken,
           );
         }
 

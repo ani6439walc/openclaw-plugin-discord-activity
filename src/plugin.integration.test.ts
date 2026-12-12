@@ -15,10 +15,14 @@ describe("plugin", () => {
     defaultStore.sessions.clear();
     defaultStore.contexts.clear();
     const runtimeState = (
-      globalThis as Record<symbol, { activeRegistrations?: number } | undefined>
+      globalThis as Record<
+        symbol,
+        { activeRegistrations?: number; hasRegistered?: boolean } | undefined
+      >
     )[Symbol.for("discord-activity:activity-state:v1")];
     if (runtimeState) {
       runtimeState.activeRegistrations = 0;
+      runtimeState.hasRegistered = false;
     }
     recentReactionEmojis().splice(0);
     resetApiLogger();
@@ -1360,20 +1364,20 @@ describe("plugin", () => {
   });
 
   describe("dispose cleanup and dynamic runtime config", () => {
-    it("unsubscribes all 3 agent event streams on dispose even when reactions are disabled and clears timers only when the last instance disposes or gateway stops", async () => {
-      const unsub1 = vi.fn();
-      const unsub2 = vi.fn();
-      const unsub3 = vi.fn();
-      const unsubSecond1 = vi.fn();
-      const unsubSecond2 = vi.fn();
-      const unsubSecond3 = vi.fn();
+    it("preserves shared timers across plugin replacement hot-reload, clears them on final dispose or shutdown, and prevents late POSTs from re-arming timers", async () => {
       let disposeFirst: (() => void | Promise<void>) | undefined;
       let disposeSecond: (() => void | Promise<void>) | undefined;
+      let stopFirst:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
+      let stopSecond:
+        ((event?: { reason?: string }) => void | Promise<void>) | undefined;
 
       const api1 = {
         ...mockApi,
         pluginConfig: { messageReaction: { enabled: false } },
-        on: vi.fn(),
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") stopFirst = fn as typeof stopFirst;
+        }),
         lifecycle: {
           onDispose: vi.fn((cb: () => void | Promise<void>) => {
             disposeFirst = cb;
@@ -1381,11 +1385,8 @@ describe("plugin", () => {
         },
         agent: {
           events: {
-            registerAgentEventSubscription: vi
-              .fn()
-              .mockReturnValueOnce(unsub1)
-              .mockReturnValueOnce(unsub2)
-              .mockReturnValueOnce(unsub3),
+            // Real OpenClaw 2026.12.7 signature returns void (host-owned retirement).
+            registerAgentEventSubscription: vi.fn(() => undefined),
           },
         },
       } as unknown as OpenClawPluginApi;
@@ -1393,7 +1394,9 @@ describe("plugin", () => {
       const api2 = {
         ...mockApi,
         pluginConfig: { messageReaction: { enabled: false } },
-        on: vi.fn(),
+        on: vi.fn((name: string, fn: unknown) => {
+          if (name === "gateway_stop") stopSecond = fn as typeof stopSecond;
+        }),
         lifecycle: {
           onDispose: vi.fn((cb: () => void | Promise<void>) => {
             disposeSecond = cb;
@@ -1401,11 +1404,7 @@ describe("plugin", () => {
         },
         agent: {
           events: {
-            registerAgentEventSubscription: vi
-              .fn()
-              .mockReturnValueOnce(unsubSecond1)
-              .mockReturnValueOnce(unsubSecond2)
-              .mockReturnValueOnce(unsubSecond3),
+            registerAgentEventSubscription: vi.fn(() => undefined),
           },
         },
       } as unknown as OpenClawPluginApi;
@@ -1424,22 +1423,74 @@ describe("plugin", () => {
       };
       defaultStore.sessions.set(session.contextKey, session);
 
-      // Disposing first generation unsubscribes its 3 streams without clearing shared timers while second generation is active.
+      // Hot-reload replacement on instance 1 keeps shared timers alive while instance 2 is active.
+      await stopFirst!({ reason: "plugin replacement" });
       await disposeFirst!();
-      await disposeFirst!(); // idempotent
-      expect(unsub1).toHaveBeenCalledTimes(1);
-      expect(unsub2).toHaveBeenCalledTimes(1);
-      expect(unsub3).toHaveBeenCalledTimes(1);
       expect(session.clearTimer).toBeDefined();
       expect(session.maxDisplayTimer).toBeDefined();
 
-      // Disposing the last active generation clears shared session timers.
+      // True gateway shutdown clears shared timers immediately.
+      await stopSecond!({ reason: "shutdown" });
       await disposeSecond!();
-      expect(unsubSecond1).toHaveBeenCalledTimes(1);
-      expect(unsubSecond2).toHaveBeenCalledTimes(1);
-      expect(unsubSecond3).toHaveBeenCalledTimes(1);
       expect(session.clearTimer).toBeUndefined();
       expect(session.maxDisplayTimer).toBeUndefined();
+
+      // A late POST resolving after the last instance disposes must not re-arm maxDisplayTimer.
+      let resolvePost!: (res: Response) => void;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolvePost = resolve;
+            }),
+        ),
+      );
+      const api3 = {
+        ...mockApi,
+        pluginConfig: { messageReaction: { enabled: false } },
+        on: vi.fn(),
+        lifecycle: {
+          onDispose: vi.fn((cb: () => void | Promise<void>) => {
+            disposeFirst = cb;
+          }),
+        },
+        agent: {
+          events: {
+            registerAgentEventSubscription: vi.fn(() => undefined),
+          },
+        },
+      } as unknown as OpenClawPluginApi;
+      plugin.register(api3);
+      const hooks3 = (api3.on as ReturnType<typeof vi.fn>).mock.calls;
+      const received3 = hooks3
+        .filter(([name]) => name === "message_received")
+        .at(-1)![1] as (e: unknown, c: unknown) => Promise<void>;
+      const beforeTool3 = hooks3.find(
+        ([name]) => name === "before_tool_call",
+      )![1] as (e: unknown, c: unknown) => Promise<void>;
+      const ctx3 = {
+        channelId: "discord",
+        sessionKey: "agent:main:discord:channel:888",
+      };
+      await received3(
+        { messageId: "m1", metadata: { to: "channel:888" } },
+        ctx3,
+      );
+      await beforeTool3(
+        { toolCallId: "t1", toolName: "read", params: {} },
+        ctx3,
+      );
+      await disposeFirst!();
+      resolvePost(
+        new Response(JSON.stringify({ id: "card-late" }), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await defaultStore.sessions.get("discord:channel:888")?.pendingOp;
+      expect(
+        defaultStore.sessions.get("discord:channel:888")?.maxDisplayTimer,
+      ).toBeUndefined();
     });
 
     it("dynamically reflects live plugin config toggles and defaults without reload", async () => {
@@ -1548,10 +1599,11 @@ describe("plugin", () => {
         }),
       );
 
-      // Omitting config in authoritative live snapshot resets to defaults (thinking: "medium", no temperature).
+      // Omitting the entire `plugins` section in an authoritative live snapshot resets to defaults
+      // rather than reviving startup settings.
       liveConfig = {
-        ...liveConfig,
-        plugins: { entries: { "discord-activity": {} } },
+        channels: { discord: { token: "tok-v1" } },
+        agents: { defaults: { decisionModel: "typesafe/jev-latest" } },
       };
       complete.mockClear();
       await learnedHook(
@@ -1568,6 +1620,60 @@ describe("plugin", () => {
       expect(complete.mock.calls[0]![0]).not.toHaveProperty("temperature");
       expect(complete.mock.calls[0]![0].systemPrompt).not.toContain(
         "Dynamic notice hint.",
+      );
+
+      // Idle expiry DELETE resolves the rotated live credential rather than the earlier POST's token.
+      const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ id: "card-idle" }), {
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const activityReceivedHook = calls
+        .filter(([name]) => name === "message_received")
+        .at(-1)![1] as (event: unknown, ctx: unknown) => Promise<void>;
+      const beforeToolHook = calls.find(
+        ([name]) => name === "before_tool_call",
+      )![1] as (event: unknown, ctx: unknown) => Promise<void>;
+      liveConfig = {
+        channels: { discord: { token: "tok-v1" } },
+        plugins: {
+          entries: {
+            "discord-activity": { config: { maxDisplaySeconds: 5 } },
+          },
+        },
+      };
+      await activityReceivedHook(
+        { messageId: "m-idle", metadata: { to: "channel:123456789012345678" } },
+        ctx,
+      );
+      await beforeToolHook(
+        { toolCallId: "t-idle", toolName: "read", params: {} },
+        ctx,
+      );
+      await defaultStore.sessions.get("discord:channel:123456789012345678")
+        ?.pendingOp;
+      expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual(
+        expect.objectContaining({ Authorization: "Bot tok-v1" }),
+      );
+
+      // Rotate credential before idle expiry fires.
+      liveConfig = {
+        channels: { discord: { token: "tok-v2-rotated" } },
+        plugins: {
+          entries: {
+            "discord-activity": { config: { maxDisplaySeconds: 5 } },
+          },
+        },
+      };
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(fetchMock.mock.calls[1]?.[1]?.method).toBe("DELETE");
+      expect(fetchMock.mock.calls[1]?.[1]?.headers).toEqual(
+        expect.objectContaining({ Authorization: "Bot tok-v2-rotated" }),
       );
     });
   });
