@@ -753,12 +753,14 @@ describe("deleteMessageWithResult", () => {
 
   it("honors Retry-After header on 429 without retrying early when the 429 body stalls", async () => {
     vi.useFakeTimers();
+    const cancel = vi.fn(async () => {});
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
         ok: false,
         status: 429,
         headers: new Headers({ "retry-after": "60" }),
+        body: { cancel },
         text: () => new Promise<string>(() => {}),
       } as unknown as Response)
       .mockResolvedValueOnce(jsonResponse({ id: "status_after_rl" }));
@@ -767,6 +769,7 @@ describe("deleteMessageWithResult", () => {
     const sendPromise = sendMessageWithResult("channel_1", "hello", "token");
     await vi.advanceTimersByTimeAsync(59_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(sendPromise).resolves.toEqual(

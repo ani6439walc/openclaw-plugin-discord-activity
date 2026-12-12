@@ -171,6 +171,8 @@ async function discordApiRequest(
           } catch (bodyErr) {
             if (attemptSignal.aborted) throw bodyErr;
           }
+        } else {
+          void res.body?.cancel?.().catch(() => {});
         }
       } finally {
         clearTimeout(attemptTimeout);
