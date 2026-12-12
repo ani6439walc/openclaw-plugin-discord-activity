@@ -2,9 +2,9 @@
   "name": "discord-activity",
   "displayName": "Discord Activity",
   "description": "Shows live agent and tool activity as a Discord message that is updated and deleted when the agent finishes.",
-  "version": "2026.12.7",
+  "version": "2026.12.10",
   "type": "module",
-  "packageManager": "pnpm@12.8.1",
+  "packageManager": "pnpm@12.15.0",
   "license": "MIT",
   "author": "Ani <ani6439walc@gmail.com>",
   "contributors": [
@@ -37,12 +37,12 @@
       "./dist/index.js"
     ],
     "compat": {
-      "pluginApi": ">=2026.12.7",
-      "minGatewayVersion": "2026.12.7"
+      "pluginApi": ">=2026.12.10",
+      "minGatewayVersion": "2026.12.10"
     },
     "build": {
-      "openclawVersion": "2026.12.7",
-      "pluginSdkVersion": "2026.12.7"
+      "openclawVersion": "2026.12.10",
+      "pluginSdkVersion": "2026.12.10"
     }
   },
   "scripts": {
@@ -56,10 +56,10 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "openclaw": "2026.12.7"
+    "openclaw": "2026.12.10"
   },
   "devDependencies": {
-    "@openclaw/proxyline": "0.4.1",
+    "@openclaw/proxyline": "0.4.3",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   }
