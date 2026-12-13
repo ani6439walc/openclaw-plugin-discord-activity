@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { decisionBatchV1ToV2 } from "openclaw/plugin-sdk/decisions";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { logger } from "./api.js";
 import { resolveConfig } from "./config.js";
 import { resolveDmChannel, sleep } from "./discord-api.js";
 import {
   createMessageReactionHandler,
+  evaluateReactionDecision,
   recentReactionEmojis,
   type ReactionDecisionBatch,
 } from "./message-reaction.js";
@@ -40,6 +42,39 @@ function decision(choice: string) {
     },
   };
 }
+
+describe("reaction Decision V2 compatibility", () => {
+  it.each([
+    { label: "omits absent instructions", instructions: undefined },
+    { label: "preserves supplied instructions", instructions: "Be playful." },
+  ])("$label in the batch sent to evaluate", async ({ instructions }) => {
+    const evaluate = vi.fn(async (_batch: ReactionDecisionBatch) =>
+      decision("none"),
+    );
+
+    await evaluateReactionDecision(
+      { evaluate },
+      {
+        agentId: "main",
+        text: message.content,
+        candidates: [{ emoji: "🎉" }],
+        instructions,
+        decisionRoute: "agent",
+      },
+      "The user was preparing a release.",
+      new AbortController().signal,
+    );
+
+    expect(evaluate).toHaveBeenCalledOnce();
+    const [[batch]] = evaluate.mock.calls;
+    const reaction = batch.questions.reaction;
+    expect(decisionBatchV1ToV2(batch)?.questions.reaction).toEqual(reaction);
+    expect(Object.hasOwn(reaction, "instructions")).toBe(
+      instructions !== undefined,
+    );
+    expect(reaction.instructions).toBe(instructions);
+  });
+});
 
 function setup(
   emojis: unknown[] = ["🎉", "🐶"],

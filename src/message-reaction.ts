@@ -57,7 +57,7 @@ export type ReactionDecisionBatch = {
   questions: {
     reaction: {
       type: "choice";
-      instructions: string;
+      instructions?: string;
       criteria: Record<string, string>;
     };
   };
@@ -124,7 +124,7 @@ type ReactionMessage = {
   messageId: string;
   text: string;
   candidates: ReactionEmoji[];
-  instructions: string;
+  instructions?: string;
   controller: AbortController;
   decisionRoute: "agent" | "global";
   delayMs: number;
@@ -166,6 +166,39 @@ function createChoiceCriteria(candidates: readonly ReactionEmoji[]) {
       : candidate.emoji;
   });
   return criteria;
+}
+
+export function evaluateReactionDecision(
+  deps: Pick<MessageReactionBaseDeps, "evaluate">,
+  params: Pick<
+    ReactionMessage,
+    "agentId" | "text" | "candidates" | "instructions" | "decisionRoute"
+  >,
+  previousRecap: string,
+  signal: AbortSignal,
+): ReturnType<DecisionEvaluate> {
+  const batch: ReactionDecisionBatch = {
+    state: {
+      previousRecap,
+      latestMessage: params.text.slice(0, 2000),
+    },
+    questions: {
+      reaction: {
+        type: "choice",
+        ...(params.instructions !== undefined
+          ? { instructions: params.instructions }
+          : {}),
+        criteria: createChoiceCriteria(params.candidates),
+      },
+    },
+  };
+  return deps.evaluate(batch, {
+    ...(params.decisionRoute === "agent" ? { agentId: params.agentId } : {}),
+    purpose: "discord-activity.message-reaction",
+    rubricVersion: "1",
+    timeoutMs: DECISION_DEADLINE_MS,
+    signal,
+  });
 }
 
 export function createMessageReactionHandler(deps: MessageReactionDeps) {
@@ -270,33 +303,12 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
 
     let selected: string | undefined;
     try {
-      const batch: ReactionDecisionBatch = {
-        state: {
-          previousRecap,
-          latestMessage: params.text.slice(0, 2000),
-        },
-        questions: {
-          reaction: {
-            type: "choice",
-            instructions: params.instructions,
-            criteria: createChoiceCriteria(params.candidates),
-          },
-        },
-      };
       logger.debug("message reaction decision started.", {
         ...logContext,
         candidateCount: params.candidates.length,
       });
       const outcome = await raceAbort(
-        deps.evaluate(batch, {
-          ...(params.decisionRoute === "agent"
-            ? { agentId: params.agentId }
-            : {}),
-          purpose: "discord-activity.message-reaction",
-          rubricVersion: "1",
-          timeoutMs: DECISION_DEADLINE_MS,
-          signal,
-        }),
+        evaluateReactionDecision(deps, params, previousRecap, signal),
         signal,
       );
       if (outcome.status === "ok") {
