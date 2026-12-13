@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { decisionBatchV1ToV2 } from "openclaw/plugin-sdk/decisions";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { logger } from "./api.js";
 import { resolveConfig } from "./config.js";
 import { resolveDmChannel, sleep } from "./discord-api.js";
 import {
   createMessageReactionHandler,
+  evaluateReactionDecision,
   recentReactionEmojis,
   type ReactionDecisionBatch,
 } from "./message-reaction.js";
@@ -40,6 +42,38 @@ function decision(choice: string) {
     },
   };
 }
+
+describe("reaction Decision V2 compatibility", () => {
+  it.each([
+    { label: "omits absent instructions", instructions: undefined },
+    { label: "preserves supplied instructions", instructions: "Be playful." },
+  ])("$label in the batch sent to evaluate", async ({ instructions }) => {
+    const evaluate = vi.fn(async (_batch: ReactionDecisionBatch) =>
+      decision("none"),
+    );
+
+    await evaluateReactionDecision(
+      { evaluate },
+      {
+        agentId: "main",
+        text: message.content,
+        candidates: [{ emoji: "🎉" }],
+        instructions,
+      },
+      "The user was preparing a release.",
+      new AbortController().signal,
+    );
+
+    expect(evaluate).toHaveBeenCalledOnce();
+    const [[batch]] = evaluate.mock.calls;
+    const reaction = batch.questions.reaction;
+    expect(decisionBatchV1ToV2(batch)?.questions.reaction).toEqual(reaction);
+    expect(Object.hasOwn(reaction, "instructions")).toBe(
+      instructions !== undefined,
+    );
+    expect(reaction.instructions).toBe(instructions);
+  });
+});
 
 function setup(
   emojis: unknown[] = ["🎉", "🐶"],
@@ -984,7 +1018,10 @@ describe("message reaction handler", () => {
     const global = setup(["🎉"], null, undefined, "typesafe/jev-latest");
     global.handler.onMessageReceived(message, context);
     await vi.waitFor(() => expect(global.evaluate).toHaveBeenCalledTimes(1));
-    expect(global.evaluate.mock.calls[0]?.[1]).not.toHaveProperty("agentId");
+    expect(global.evaluate.mock.calls[0]?.[1]).toHaveProperty(
+      "agentId",
+      "main",
+    );
 
     const emptyGlobal = setup(["🎉"], null, undefined, "");
     emptyGlobal.handler.onMessageReceived(message, context);
@@ -1000,6 +1037,34 @@ describe("message reaction handler", () => {
     emptyWithoutFallback.handler.onMessageReceived(message, context);
     expect(emptyWithoutFallback.evaluate).not.toHaveBeenCalled();
     expect(emptyWithoutFallback.getSessionEntry).not.toHaveBeenCalled();
+  });
+
+  it("passes the session agent to Decision V2 when inheriting the global model", async () => {
+    vi.useFakeTimers();
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+    const { handler, evaluate } = setup(
+      ["🎉"],
+      null,
+      undefined,
+      "typesafe/jev-latest",
+    );
+    evaluate.mockResolvedValueOnce(decision("none"));
+
+    handler.onMessageReceived(message, {
+      ...context,
+      sessionKey: "agent:work:discord:direct:123456789012345678",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ agentId: "work" }),
+    );
+    expect(debug).toHaveBeenCalledWith(
+      "message reaction decision started.",
+      expect.objectContaining({ decisionRoute: "global" }),
+    );
+    handler.stop();
   });
 
   it("skips missing token or source message ID before evaluating", async () => {
