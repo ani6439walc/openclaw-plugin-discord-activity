@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { globSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,30 @@ import plugin from "./index.js";
 import { resetApiLogger, type OpenClawPluginApi } from "./api.js";
 import { defaultStore } from "./session.js";
 import { recentReactionEmojis } from "./message-reaction.js";
+
+type DecisionModelTarget = { provider: string; model: string };
+type ResolveDecisionModelSetting = (
+  config: OpenClawPluginApi["config"],
+  agentId?: string,
+) => DecisionModelTarget | undefined;
+
+async function loadDecisionModelResolver(): Promise<ResolveDecisionModelSetting> {
+  // OpenClaw's runtime uses this chunk, which has no public SDK export.
+  const dist = new URL("../node_modules/openclaw/dist/", import.meta.url);
+  const [chunk] = globSync("decision-model-setting-*.mjs", { cwd: dist });
+  if (!chunk)
+    throw new Error("OpenClaw decision model resolver chunk is missing");
+  const exports: Record<string, unknown> = await import(
+    /* @vite-ignore */ new URL(chunk, dist).href
+  );
+  const resolver = Object.values(exports).find(
+    (value) =>
+      typeof value === "function" &&
+      value.name === "resolveDecisionModelSetting",
+  );
+  if (!resolver) throw new Error("OpenClaw decision model resolver is missing");
+  return resolver as ResolveDecisionModelSetting;
+}
 
 describe("plugin", () => {
   let mockApi: OpenClawPluginApi;
@@ -561,6 +586,134 @@ describe("plugin", () => {
   });
 
   describe("current host config snapshots", () => {
+    it.each([
+      { ownerOverride: "typesafe/owner-model", expectedModel: "owner-model" },
+      { ownerOverride: "", expectedModel: undefined },
+    ])(
+      "uses live Decision settings after the queued owner's override becomes '$ownerOverride'",
+      async ({ ownerOverride, expectedModel }) => {
+        const resolveDecisionModelSetting = await loadDecisionModelResolver();
+        const admissionConfig = {
+          channels: { discord: { token: "test-token", ackReaction: "" } },
+          agents: {
+            defaults: { decisionModel: "typesafe/global-model" },
+            entries: { main: {}, work: {} },
+          },
+          plugins: {
+            entries: {
+              "discord-activity": {
+                config: { messageReaction: { emojis: ["🎉"] } },
+              },
+            },
+          },
+        } satisfies OpenClawPluginApi["config"];
+        let publishedConfig: OpenClawPluginApi["config"] = admissionConfig;
+        const current = vi.fn(() => publishedConfig);
+        const dispatch = vi.fn(async (target: DecisionModelTarget) => ({
+          status: "ok" as const,
+          result: {
+            model: target.model,
+            answers: {
+              reaction: {
+                type: "choice" as const,
+                choice: "emoji_0",
+                probabilities: { emoji_0: 1, none: 0 },
+              },
+            },
+          },
+          provenance: {
+            providerId: target.provider,
+            rubricVersion: "1",
+            runtimeGeneration: "test",
+          },
+        }));
+        const evaluate = vi.fn<
+          OpenClawPluginApi["runtime"]["decisions"]["evaluate"]
+        >(async (_batch, { agentId }) => {
+          const target = resolveDecisionModelSetting(publishedConfig, agentId);
+          return target
+            ? dispatch(target)
+            : { status: "unavailable", reason: "disabled" };
+        });
+        const fetchMock = vi.fn(
+          async () => new Response(null, { status: 204 }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        const debug = vi.fn<(msg: string) => void>();
+        const warn = vi.fn<(msg: string) => void>();
+        mockApi.logger = { trace: vi.fn(), debug, info: vi.fn(), warn };
+        mockApi.runtime = {
+          config: { current },
+          agent: {
+            session: { getSessionEntryAsync: vi.fn(async () => undefined) },
+          },
+          decisions: { evaluate },
+        } as unknown as OpenClawPluginApi["runtime"];
+
+        plugin.register(mockApi);
+        const reactionHook = vi
+          .mocked(mockApi.on)
+          .mock.calls.find(([name]) => name === "message_received")?.[1] as (
+          event: unknown,
+          context: unknown,
+        ) => void;
+        reactionHook(
+          { messageId: "234567890123456789", content: "Done!" },
+          {
+            channelId: "discord",
+            conversationId: "channel:123456789012345678",
+            sessionKey: "agent:work:discord:channel:123456789012345678",
+          },
+        );
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(current).toHaveBeenCalledOnce();
+        expect(evaluate).not.toHaveBeenCalled();
+
+        publishedConfig = {
+          ...admissionConfig,
+          agents: {
+            ...admissionConfig.agents,
+            entries: {
+              ...admissionConfig.agents.entries,
+              work: { decisionModel: ownerOverride },
+            },
+          },
+        };
+        await vi.advanceTimersByTimeAsync(2001);
+
+        expect(current).toHaveBeenCalledOnce();
+        expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          expect.objectContaining({ agentId: "work" }),
+        );
+        expect(debug).toHaveBeenCalledWith(
+          expect.stringMatching(
+            /message reaction decision started\..*"decisionRoute":"global","decisionRoutePhase":"admission"/,
+          ),
+        );
+        if (expectedModel) {
+          expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+            provider: "typesafe",
+            model: expectedModel,
+          });
+          expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining(
+              `/reactions/${encodeURIComponent("🎉")}/@me`,
+            ),
+            expect.objectContaining({ method: "PUT" }),
+          );
+        } else {
+          expect(dispatch).not.toHaveBeenCalled();
+          expect(fetchMock).not.toHaveBeenCalled();
+          expect(warn).toHaveBeenCalledWith(
+            expect.stringMatching(
+              /message reaction decision unavailable\..*"reason":"disabled"/,
+            ),
+          );
+        }
+      },
+    );
+
     it("reads runtime.config.current() once per reaction, notice, and status operation", async () => {
       const logMessages: string[] = [];
       let publishedConfig = {

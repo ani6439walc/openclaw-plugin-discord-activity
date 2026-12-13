@@ -126,6 +126,7 @@ type ReactionMessage = {
   candidates: ReactionEmoji[];
   instructions?: string;
   controller: AbortController;
+  // Admission-time route. OpenClaw resolves the model from live config at evaluate time.
   decisionRoute: "agent" | "global";
   delayMs: number;
   resolvers: MessageReactionOperationResolvers;
@@ -272,6 +273,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       channelId: params.channelId,
       accountId: params.accountId ?? "default",
       decisionRoute: params.decisionRoute,
+      decisionRoutePhase: "admission",
     };
     const token = params.resolvers.getToken(params.accountId);
     if (!token || signal.aborted) {
@@ -538,6 +540,7 @@ export function createMessageReactionHandler(deps: MessageReactionDeps) {
       sessionKey,
       channelId,
       decisionRoute,
+      decisionRoutePhase: "admission",
       delayMs,
     });
 
