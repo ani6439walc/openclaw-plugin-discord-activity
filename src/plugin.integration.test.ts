@@ -463,7 +463,7 @@ describe("plugin", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("uses the global decision model when the agent value is absent", async () => {
+  it("passes the session owner when using the inherited decision model in a multi-agent config", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const evaluate = vi.fn(async () => ({
@@ -474,7 +474,7 @@ describe("plugin", () => {
       ...mockApi.config,
       agents: {
         defaults: { decisionModel: "typesafe/jev-latest" },
-        entries: { main: {} },
+        entries: { main: {}, work: {} },
       },
     } as OpenClawPluginApi["config"];
     mockApi.pluginConfig = {
@@ -499,12 +499,12 @@ describe("plugin", () => {
       {
         channelId: "discord",
         conversationId: "user:123456789012345678",
-        sessionKey: "agent:main:discord:direct:123456789012345678",
+        sessionKey: "agent:work:discord:direct:123456789012345678",
       },
     );
     await vi.advanceTimersByTimeAsync(5000);
     await vi.waitFor(() => expect(evaluate).toHaveBeenCalledTimes(1));
-    expect(evaluate.mock.calls[0]?.[1]).not.toHaveProperty("agentId");
+    expect(evaluate.mock.calls[0]?.[1]).toHaveProperty("agentId", "work");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -691,7 +691,12 @@ describe("plugin", () => {
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
       // Still 1 snapshot read for the entire first reaction operation, using v1 token and 👀 ACK.
       expect(current).toHaveBeenCalledTimes(1);
-      expect(evaluate.mock.calls[0]?.[1]).not.toHaveProperty("agentId");
+      expect(evaluate.mock.calls[0]?.[1]).toHaveProperty("agentId", "main");
+      expect(logMessages).toContainEqual(
+        expect.stringMatching(
+          /message reaction decision started\..*"decisionRoute":"global"/,
+        ),
+      );
       expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({
         Authorization: "Bot synthetic-token-v1",
       });
@@ -708,6 +713,11 @@ describe("plugin", () => {
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
       expect(current).toHaveBeenCalledTimes(2);
       expect(evaluate.mock.calls[1]?.[1]).toMatchObject({ agentId: "main" });
+      expect(logMessages).toContainEqual(
+        expect.stringMatching(
+          /message reaction decision started\..*"decisionRoute":"agent"/,
+        ),
+      );
       expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({
         Authorization: "Bot synthetic-token-v2",
       });

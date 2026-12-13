@@ -59,7 +59,6 @@ describe("reaction Decision V2 compatibility", () => {
         text: message.content,
         candidates: [{ emoji: "🎉" }],
         instructions,
-        decisionRoute: "agent",
       },
       "The user was preparing a release.",
       new AbortController().signal,
@@ -1019,7 +1018,10 @@ describe("message reaction handler", () => {
     const global = setup(["🎉"], null, undefined, "typesafe/jev-latest");
     global.handler.onMessageReceived(message, context);
     await vi.waitFor(() => expect(global.evaluate).toHaveBeenCalledTimes(1));
-    expect(global.evaluate.mock.calls[0]?.[1]).not.toHaveProperty("agentId");
+    expect(global.evaluate.mock.calls[0]?.[1]).toHaveProperty(
+      "agentId",
+      "main",
+    );
 
     const emptyGlobal = setup(["🎉"], null, undefined, "");
     emptyGlobal.handler.onMessageReceived(message, context);
@@ -1035,6 +1037,34 @@ describe("message reaction handler", () => {
     emptyWithoutFallback.handler.onMessageReceived(message, context);
     expect(emptyWithoutFallback.evaluate).not.toHaveBeenCalled();
     expect(emptyWithoutFallback.getSessionEntry).not.toHaveBeenCalled();
+  });
+
+  it("passes the session agent to Decision V2 when inheriting the global model", async () => {
+    vi.useFakeTimers();
+    const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
+    const { handler, evaluate } = setup(
+      ["🎉"],
+      null,
+      undefined,
+      "typesafe/jev-latest",
+    );
+    evaluate.mockResolvedValueOnce(decision("none"));
+
+    handler.onMessageReceived(message, {
+      ...context,
+      sessionKey: "agent:work:discord:direct:123456789012345678",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(evaluate).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ agentId: "work" }),
+    );
+    expect(debug).toHaveBeenCalledWith(
+      "message reaction decision started.",
+      expect.objectContaining({ decisionRoute: "global" }),
+    );
+    handler.stop();
   });
 
   it("skips missing token or source message ID before evaluating", async () => {

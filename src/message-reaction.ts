@@ -172,7 +172,7 @@ export function evaluateReactionDecision(
   deps: Pick<MessageReactionBaseDeps, "evaluate">,
   params: Pick<
     ReactionMessage,
-    "agentId" | "text" | "candidates" | "instructions" | "decisionRoute"
+    "agentId" | "text" | "candidates" | "instructions"
   >,
   previousRecap: string,
   signal: AbortSignal,
@@ -193,7 +193,8 @@ export function evaluateReactionDecision(
     },
   };
   return deps.evaluate(batch, {
-    ...(params.decisionRoute === "agent" ? { agentId: params.agentId } : {}),
+    // Decision V2 needs an owner even when the model comes from agents.defaults.
+    agentId: params.agentId,
     purpose: "discord-activity.message-reaction",
     rubricVersion: "1",
     timeoutMs: DECISION_DEADLINE_MS,
