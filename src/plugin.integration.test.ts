@@ -1548,7 +1548,7 @@ describe("plugin", () => {
         },
         agent: {
           events: {
-            // Real OpenClaw 2026.12.11 signature returns void (host-owned retirement).
+            // Real OpenClaw 2026.12.12 signature returns void (host-owned retirement).
             registerAgentEventSubscription: vi.fn(() => undefined),
           },
         },
