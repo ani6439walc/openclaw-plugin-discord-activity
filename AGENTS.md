@@ -23,7 +23,7 @@ For changes to the memory status row, follow the event from [src/hindsight-memor
 
 ## Build, Test, and Development Commands
 
-The build and integration tests target the OpenClaw `2026.12.15` plugin SDK.
+The build and integration tests target the OpenClaw `2026.12.18` plugin SDK.
 
 - `pnpm install --frozen-lockfile` installs the pinned dependency graph.
 - `pnpm run typecheck` runs strict TypeScript checks without emitting files.

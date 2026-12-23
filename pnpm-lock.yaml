@@ -182,8 +182,8 @@ importers:
         specifier: 26.6.11
         version: 26.6.11
       openclaw:
-        specifier: 2026.12.15
-        version: 2026.12.15(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)
+        specifier: 2026.12.18
+        version: 2026.12.18(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -452,8 +452,8 @@ packages:
     peerDependencies:
       grammy: ^1.0.0
 
-  '@grammyjs/types@5.0.0':
-    resolution: {integrity: sha512-iq1Qrq1iPKkB8yAa0qSuIURMZOCuqTY5pWy5gHpCeL1oQ+GPadGhw/cDTVE8waJwuCzacUzuIjRv1sESvk7u7A==}
+  '@grammyjs/types@5.2.0':
+    resolution: {integrity: sha512-URnzUV3rBEkEtsHz/+/na8uDJS45eD0vXGM73Ucps2nKpdVfhT4+EyYV8lDftazVRoWN2mT2hjMzMEbSPURBhA==}
 
   '@hono/node-server@1.19.14':
     resolution: {integrity: sha512-GwtvgtXxnWsucXvbQXkRgqksiH2Qed37H9xHZocE5sA3N8O8O8/8FA3uclQXxXVzc9XBZuEOMK7+r02FmSpHtw==}
@@ -545,8 +545,8 @@ packages:
       '@emnapi/core': ^1.7.1
       '@emnapi/runtime': ^1.7.1
 
-  '@openclaw/ai@2026.12.15':
-    resolution: {integrity: sha512-Zpal+SFARyx8G25l+yL5YJaZHnCXR62STmgPjOrwGWksLNrnfknVZ7Nixa+9uDyuxEbHnRpq4TZV/KLNRNlctA==}
+  '@openclaw/ai@2026.12.18':
+    resolution: {integrity: sha512-+3AVnvzaQ/uVI0fNYJGVxoijiPS5TDvyfq5nDn0I3dVSPRPzAioUqJb1X3UdWZsVzojQClEHiqxzyWVlDCMcJw==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
@@ -1614,8 +1614,8 @@ packages:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
     engines: {node: '>= 0.4'}
 
-  grammy@1.46.0:
-    resolution: {integrity: sha512-/8Qw+iisrUdOMk+p2mjEHouMm/BBdBEN1DHh16wiTpRUZkxDG3PxexdjCvR+wvK3LWPdrEvnQbdrwpU954sPhg==}
+  grammy@1.48.0:
+    resolution: {integrity: sha512-/QMphprJxroslpNCFR3SFQwOobjf6uCAmz+OzK94FAVvhQxG/NmKqnkLVhnKkcZ6hruwAFKka6+34Zzg5CjAiQ==}
     engines: {node: ^12.20.0 || >=14.13.1}
 
   has-symbols@1.1.0:
@@ -2058,8 +2058,8 @@ packages:
       zod:
         optional: true
 
-  openclaw@2026.12.15:
-    resolution: {integrity: sha512-8e/vK3xsGpHcLPp8Z8uU9LnukZPRVeAIt1qoe981jOQTRpbB/jp3/qm+9I6w6aqA8J5XcmuM3aidCrpjBPxAEA==}
+  openclaw@2026.12.18:
+    resolution: {integrity: sha512-owbcqPP3Elnyk5Uj/aMMAKTKTv/LTa/18nzYGK5/JkrGpfICEGf4s/nQ2rUNOLBR1TnZj4I3izrLtJ63A4gOeA==}
     engines: {node: '>=24.16.0 <25 || >=26.1.0'}
     hasBin: true
     bundledDependencies:
@@ -2805,12 +2805,12 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@grammyjs/transformer-throttler@1.2.1(grammy@1.46.0)':
+  '@grammyjs/transformer-throttler@1.2.1(grammy@1.48.0)':
     dependencies:
       bottleneck: 2.19.5
-      grammy: 1.46.0
+      grammy: 1.48.0
 
-  '@grammyjs/types@5.0.0': {}
+  '@grammyjs/types@5.2.0': {}
 
   '@hono/node-server@1.19.14(hono@4.12.25)':
     dependencies:
@@ -2913,7 +2913,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.2
     optional: true
 
-  '@openclaw/ai@2026.12.15(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)(undici@8.14.1)(ws@8.23.0)':
+  '@openclaw/ai@2026.12.18(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)(undici@8.14.1)(ws@8.23.0)':
     dependencies:
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
       '@google/genai': 2.32.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -3797,9 +3797,9 @@ snapshots:
 
   gopd@1.2.0: {}
 
-  grammy@1.46.0:
+  grammy@1.48.0:
     dependencies:
-      '@grammyjs/types': 5.0.0
+      '@grammyjs/types': 5.2.0
       abort-controller: 3.0.0
       debug: 4.4.3
       node-fetch: 2.7.0
@@ -4084,7 +4084,7 @@ snapshots:
       ws: 8.23.0
       zod: 4.6.7
 
-  openclaw@2026.12.15(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0):
+  openclaw@2026.12.18(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0):
     dependencies:
       '@agentclientprotocol/sdk': 2.1.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
@@ -4095,7 +4095,7 @@ snapshots:
       '@clack/prompts': 1.9.0
       '@earendil-works/pi-tui': 1.4.0
       '@google/genai': 2.32.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
-      '@grammyjs/transformer-throttler': 1.2.1(grammy@1.46.0)
+      '@grammyjs/transformer-throttler': 1.2.1(grammy@1.48.0)
       '@lydell/node-pty': 1.2.0-beta.18
       '@modelcontextprotocol/client': 2.4.0
       '@modelcontextprotocol/core': 2.4.0
@@ -4103,7 +4103,7 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0
       '@mozilla/readability': 0.6.0
-      '@openclaw/ai': 2026.12.15(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)(undici@8.14.1)(ws@8.23.0)
+      '@openclaw/ai': 2026.12.18(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(google-auth-library@10.7.0)(undici@8.14.1)(ws@8.23.0)
       '@openclaw/fs-safe': 0.28.2
       '@openclaw/proc-safe': 0.7.0
       '@openclaw/proxyline': 0.4.3(undici@8.14.1)
@@ -4124,7 +4124,7 @@ snapshots:
       express: 5.3.0
       fast-uri: 4.2.4
       file-type: 22.3.0
-      grammy: 1.46.0
+      grammy: 1.48.0
       hosted-git-info: 10.1.1
       htmlparser2: 12.0.0
       iconv-lite: 0.7.3
