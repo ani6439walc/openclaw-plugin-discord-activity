@@ -6,9 +6,6 @@ allowBuilds:
   protobufjs: true
   sharp: true
   tree-sitter-bash: true
-minimumReleaseAgeExclude:
-  - "@openclaw/ai@2026.12.18"
-  - openclaw@2026.12.18
 packageExtensions:
   openclaw:
     dependencies:
