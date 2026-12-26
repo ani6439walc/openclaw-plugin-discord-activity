@@ -23,7 +23,7 @@ For changes to the memory status row, follow the event from [src/hindsight-memor
 
 ## Build, Test, and Development Commands
 
-The build and integration tests target the OpenClaw `2026.12.18` plugin SDK.
+The build and integration tests target the [OpenClaw `2026.12.21` plugin SDK](https://github.com/openclaw/openclaw/tree/65b513ad40242d1357f02104f3d2a30d1681f6d6/src/plugin-sdk). The compatibility suite checks the `plugin-entry` and `runtime-env` entrypoints and the version pins. This SDK alignment changes the package metadata and dependency graph.
 
 - `pnpm install --frozen-lockfile` installs the pinned dependency graph.
 - `pnpm run typecheck` runs strict TypeScript checks without emitting files.
