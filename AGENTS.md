@@ -49,3 +49,11 @@ Follow the repository’s summary-only conventional style, for example `fix: pre
 ## Security & Configuration
 
 Never commit Discord tokens or OpenClaw secrets. Keep public defaults synchronized across `src/config.ts`, `openclaw.plugin.json`, and `README.md`. Discord failures must remain fail-open so status reporting never blocks the agent reply.
+
+## Prompt cache invariants
+
+This plugin does not inject session prompt context (its `systemPrompt` call in `src/learned-notice-hook.ts` is an isolated completion). Any future prompt or context injection must follow OpenClaw `2026.12.27` `docs/plugins/hooks/prompt-and-session.md` and `docs/reference/prompt-caching.md`:
+
+- **Static system prompt only**: `before_prompt_build` (`systemPrompt`, `prependSystemContext`, `appendSystemContext`) and Context Engine `assemble()` (`systemPromptAddition`) may hold only session-static rules. Per-turn dynamic context (memory recall, environment hints, live state, timestamps) must use `prependContext` or `appendContext`.
+- **Append-only history**: Context Engine / message-array handling must never mutate in place (e.g., overwriting with a fresh `Date.now()`) or delete previously sent messages (e.g., `dropMarked()`), except at rebuild boundaries (compaction, `/new`, `/reset`), to avoid non-compaction `historyRewrite` invalidating the prefix cache.
+- **Prefix-stability tests**: New or modified context-injecting behavior must include unit tests verifying prefix stability (no non-compaction `historyRewrite`).
